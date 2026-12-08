@@ -1,0 +1,37 @@
+
+# Python cache
+__pycache__/
+*.py[cod]
+
+# Virtual environment
+venv/
+.venv/
+env/
+
+# Private credentials
+.env
+.env.*
+!.env.example
+
+# Local configuration
+*.log
+
+# Actual pharmacy sales data
+real_pharmacy_sales.csv
+
+# Temporary files
+.DS_Store
+Thumbs.db
+
+# Editor settings
+.vscode/
+# Generated reports
+inventory_intelligence_report.csv
+live_inventory_report.csv
+local_7_day_demand_forecast.csv
+low_stock_alert_report.csv
+sales_analytics_report.csv
+smart_replenishment_report.csv
+
+# Old Python pickle model
+xgboost_demand_model.pkl
