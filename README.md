@@ -93,10 +93,11 @@ py -m pip install pandas numpy scikit-learn xgboost streamlit plotly pyodbc
 
 ### 3. Configure SQL Server
 
-- Install Microsoft SQL Server and ODBC Driver 18.
-- Create and configure the `PharmaPulse_AI` database.
-- Set up the required tables and sample data.
-- Configure the SQL Server connection in the Python scripts.
+- - Install Microsoft SQL Server Express and ODBC Driver 18.
+- Create and configure the `PharmaPulse_AI` database using SSMS.
+- Execute `database/01_create_tables.sql` to create the seven required tables.
+- Insert the required sample pharmacy records and demo transaction data.
+- Configure the SQL Server connection string in the Python scripts according to your local setup.
 
 ### 4. Run the Demand Forecast
 
