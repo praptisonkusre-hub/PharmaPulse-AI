@@ -14,6 +14,12 @@ The following screenshots showcase the PharmaPulse AI dashboard and its key feat
 
 ### Dashboard Overview
 
+## 📊 Project Dashboard
+
+The following screenshots showcase the PharmaPulse AI dashboard and its key features.
+
+### Dashboard Overview
+
 ![PharmaPulse AI Dashboard Part 1](screenshot/01_Dashboard.jpeg)
 
 ![PharmaPulse AI Dashboard Part 2](screenshot/02_Dashboard.jpeg)
