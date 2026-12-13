@@ -1,4 +1,4 @@
-# 💊 PharmaPulse AI
+# ðŸ’Š PharmaPulse AI
 
 ### AI-Powered Smart Pharmacy & Inventory Intelligence Platform
 
@@ -8,33 +8,27 @@ The platform integrates database management, predictive analytics, and interacti
 
 ---
 
-## 📊 Project Dashboard
+## Project Dashboard
 
 The following screenshots showcase the PharmaPulse AI dashboard and its key features.
 
 ### Dashboard Overview
 
-## 📊 Project Dashboard
+![PharmaPulse AI Dashboard Part 1](screenshot/cropped/01_Dashboard.jpeg)
 
-The following screenshots showcase the PharmaPulse AI dashboard and its key features.
+![PharmaPulse AI Dashboard Part 2](screenshot/cropped/02_Dashboard.jpeg)
 
-### Dashboard Overview
+![PharmaPulse AI Dashboard Part 3](screenshot/cropped/03_Dashboard.jpeg)
 
-![PharmaPulse AI Dashboard Part 1](screenshot/01_Dashboard.jpeg)
+![PharmaPulse AI Dashboard Part 4](screenshot/cropped/04_Dashboard.jpeg)
 
-![PharmaPulse AI Dashboard Part 2](screenshot/02_Dashboard.jpeg)
+![PharmaPulse AI Dashboard Part 5](screenshot/cropped/05_Dashboard.jpeg)
 
-![PharmaPulse AI Dashboard Part 3](screenshot/03_Dashboard.jpeg)
-
-![PharmaPulse AI Dashboard Part 4](screenshot/04_Dashboard.jpeg)
-
-![PharmaPulse AI Dashboard Part 5](screenshot/05_Dashboard.jpeg)
-
-![PharmaPulse AI Dashboard Part 6](screenshot/06_Dashboard.jpeg)
+![PharmaPulse AI Dashboard Part 6](screenshot/cropped/06_Dashboard.jpeg)
 
 ---
 
-## 🚀 Key Features
+## ðŸš€ Key Features
 
 - **Smart Database Management:** Structured pharmacy database using SQL Server.
 - **Batch-wise Inventory Tracking:** Monitor medicine stock and batch details.
@@ -52,7 +46,7 @@ The following screenshots showcase the PharmaPulse AI dashboard and its key feat
 
 ---
 
-## 🛠️ Technology Stack
+## ðŸ› ï¸ Technology Stack
 
 | Category | Technologies |
 |---|---|
@@ -71,7 +65,7 @@ The following screenshots showcase the PharmaPulse AI dashboard and its key feat
 
 ---
 
-## 🧩 Project Modules
+## ðŸ§© Project Modules
 
 1. Pharmacy Database Management
 2. Medicine and Supplier Management
@@ -88,7 +82,7 @@ The following screenshots showcase the PharmaPulse AI dashboard and its key feat
 
 ---
 
-## 🏗️ System Architecture
+## ðŸ—ï¸ System Architecture
 
 **Data Layer:** SQL Server stores medicine, supplier, batch, sales, and purchase information.
 
@@ -104,7 +98,7 @@ The following screenshots showcase the PharmaPulse AI dashboard and its key feat
 
 ---
 
-## ⚙️ Installation & Execution
+## âš™ï¸ Installation & Execution
 
 ### 1. Clone the Repository
 
@@ -167,7 +161,7 @@ Open the local Streamlit URL displayed in the terminal.
 
 ---
 
-## 📌 Important Data & Model Disclaimer
+## ðŸ“Œ Important Data & Model Disclaimer
 
 - The current XGBoost demand forecasting model is trained using synthetic historical sales data for demonstration.
 - The connected SQL Server database contains limited actual demo transactions.
@@ -177,7 +171,7 @@ Open the local Streamlit URL displayed in the terminal.
 
 ---
 
-## 🔮 Future Scope
+## ðŸ”® Future Scope
 
 - Integration with larger real-world pharmacy datasets.
 - Model retraining and validation using historical pharmacy sales.
@@ -188,7 +182,7 @@ Open the local Streamlit URL displayed in the terminal.
 
 ---
 
-## 📊 Project Status
+## ðŸ“Š Project Status
 
 **Core Development and Initial Testing Completed**
 
@@ -196,7 +190,7 @@ Further model validation and testing with real pharmacy sales data are required.
 
 ---
 
-## 👩‍💻 Developer
+## ðŸ‘©â€ðŸ’» Developer
 
 **Prapti Sonkusre**
 
