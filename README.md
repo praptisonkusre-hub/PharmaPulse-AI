@@ -1,4 +1,4 @@
-# ðŸ’Š PharmaPulse AI
+# 💊 PharmaPulse AI
 
 ### AI-Powered Smart Pharmacy & Inventory Intelligence Platform
 
@@ -8,7 +8,7 @@ The platform integrates database management, predictive analytics, and interacti
 
 ---
 
-## Project Dashboard
+## 📊 Project Dashboard
 
 The following screenshots showcase the PharmaPulse AI dashboard and its key features.
 
@@ -25,10 +25,9 @@ The following screenshots showcase the PharmaPulse AI dashboard and its key feat
 ![PharmaPulse AI Dashboard Part 5](screenshot/cropped/05_Dashboard.jpeg)
 
 ![PharmaPulse AI Dashboard Part 6](screenshot/cropped/06_Dashboard.jpeg)
-
 ---
 
-## ðŸš€ Key Features
+## 🚀 Key Features
 
 - **Smart Database Management:** Structured pharmacy database using SQL Server.
 - **Batch-wise Inventory Tracking:** Monitor medicine stock and batch details.
@@ -46,7 +45,7 @@ The following screenshots showcase the PharmaPulse AI dashboard and its key feat
 
 ---
 
-## ðŸ› ï¸ Technology Stack
+## 🛠️ Technology Stack
 
 | Category | Technologies |
 |---|---|
@@ -65,7 +64,7 @@ The following screenshots showcase the PharmaPulse AI dashboard and its key feat
 
 ---
 
-## ðŸ§© Project Modules
+## 🧩 Project Modules
 
 1. Pharmacy Database Management
 2. Medicine and Supplier Management
@@ -82,7 +81,7 @@ The following screenshots showcase the PharmaPulse AI dashboard and its key feat
 
 ---
 
-## ðŸ—ï¸ System Architecture
+## 🏗️ System Architecture
 
 **Data Layer:** SQL Server stores medicine, supplier, batch, sales, and purchase information.
 
@@ -98,7 +97,7 @@ The following screenshots showcase the PharmaPulse AI dashboard and its key feat
 
 ---
 
-## âš™ï¸ Installation & Execution
+## ⚙️ Installation & Execution
 
 ### 1. Clone the Repository
 
@@ -161,7 +160,7 @@ Open the local Streamlit URL displayed in the terminal.
 
 ---
 
-## ðŸ“Œ Important Data & Model Disclaimer
+## 📌 Important Data & Model Disclaimer
 
 - The current XGBoost demand forecasting model is trained using synthetic historical sales data for demonstration.
 - The connected SQL Server database contains limited actual demo transactions.
@@ -171,7 +170,7 @@ Open the local Streamlit URL displayed in the terminal.
 
 ---
 
-## ðŸ”® Future Scope
+## 🔮 Future Scope
 
 - Integration with larger real-world pharmacy datasets.
 - Model retraining and validation using historical pharmacy sales.
@@ -182,7 +181,7 @@ Open the local Streamlit URL displayed in the terminal.
 
 ---
 
-## ðŸ“Š Project Status
+## 📊 Project Status
 
 **Core Development and Initial Testing Completed**
 
@@ -190,7 +189,7 @@ Further model validation and testing with real pharmacy sales data are required.
 
 ---
 
-## ðŸ‘©â€ðŸ’» Developer
+## 👩‍💻 Developer
 
 **Prapti Sonkusre**
 
