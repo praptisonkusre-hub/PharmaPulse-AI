@@ -37,13 +37,31 @@ if not all(col in sales.columns for col in required_columns):
 # 3. Generate next 7 days forecast
 # ---------------------------------
 
+
 last_date = sales["date"].max()
 
+today = pd.Timestamp.today().normalize()
+
+forecast_start = max(
+    last_date.normalize(),
+    today
+) + pd.Timedelta(days=1)
+
 forecast_dates = pd.date_range(
-    start=last_date + pd.Timedelta(days=1),
+    start=forecast_start,
     periods=7,
     freq="D"
 )
+
+print("TODAY:", pd.Timestamp.today().normalize())
+print("LATEST SALES DATE:", last_date)
+print("FORECAST START:", forecast_dates[0])
+print("FORECAST END:", forecast_dates[-1])
+
+print("Latest Historical Sales Date:", last_date.date())
+print("Forecast Starting Date:", forecast_dates[0].date())
+print("Forecast Ending Date:", forecast_dates[-1].date())
+
 
 forecast_results = []
 

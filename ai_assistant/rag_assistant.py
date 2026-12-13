@@ -1,0 +1,3035 @@
+import os
+import re
+import math
+import pandas as pd
+
+from langchain_ollama import ChatOllama, OllamaEmbeddings
+from langchain_chroma import Chroma
+
+from live_inventory import (
+    get_live_inventory,
+    get_medicine_batches,
+    get_expiring_batches
+)
+
+from live_sales import get_live_sales_analytics
+
+from live_purchase import (
+    get_live_purchase_analytics,
+    get_supplier_purchase_analytics,
+    get_purchase_history
+)
+
+
+# =========================================================
+# CONFIGURATION
+# =========================================================
+
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+PROJECT_DIR = os.path.dirname(BASE_DIR)
+
+CHROMA_PATH = os.path.join(BASE_DIR, "chroma_store")
+FORECAST_PATH = os.path.join(PROJECT_DIR, "xgboost_demand_model.json")
+
+COLLECTION_NAME = "pharmapulse_knowledge"
+
+MODEL_NAME = "qwen2.5:1.5b"
+
+MAX_HISTORY = 6
+
+conversation_history = []
+
+last_medicine_id = None
+
+
+# =========================================================
+# OLLAMA CONFIGURATION
+# =========================================================
+
+try:
+
+    llm = ChatOllama(
+        model=MODEL_NAME,
+        base_url="http://localhost:11434",
+        temperature=0,
+        timeout=120
+    )
+
+    embeddings = OllamaEmbeddings(
+        model="nomic-embed-text",
+        base_url="http://localhost:11434"
+    )
+
+    vector_store = Chroma(
+        collection_name=COLLECTION_NAME,
+        persist_directory=CHROMA_PATH,
+        embedding_function=embeddings
+    )
+
+    OLLAMA_AVAILABLE = True
+
+except Exception as e:
+
+    llm = None
+    embeddings = None
+    vector_store = None
+
+    OLLAMA_AVAILABLE = False
+
+    print("Ollama initialization error:", e)
+
+
+# =========================================================
+# PROJECT KNOWLEDGE
+# =========================================================
+
+PROJECT_KNOWLEDGE = """
+PharmaPulse AI is an AI-powered smart pharmacy management
+and inventory intelligence platform.
+
+IMPLEMENTED FEATURES:
+
+1. Live pharmacy inventory management.
+2. Medicine stock monitoring.
+3. Low-stock alerts.
+4. Reorder-level monitoring.
+5. Medicine batch tracking.
+6. Expiry monitoring.
+7. Sales analytics.
+8. Purchase analytics.
+9. Gross profit calculation.
+10. Billing and Point of Sale system.
+11. Automatic inventory deduction after billing.
+12. Seven-day demand forecasting using XGBoost.
+13. Smart replenishment suggestions.
+14. Streamlit dashboard.
+15. AI pharmacy assistant.
+16. Intelligent question routing.
+17. SQL Server database integration.
+18. Chroma-based RAG knowledge retrieval.
+19. Local Ollama language model integration.
+
+IMPORTANT FORECASTING LIMITATION:
+
+The demand forecasting model currently uses synthetic sales data.
+It has not been sufficiently validated using real pharmacy sales
+history. Forecasts should therefore be treated as experimental
+estimates, not guaranteed future demand.
+
+NOT CURRENTLY IMPLEMENTED:
+
+1. Automated supplier ordering.
+2. Customer prescription management.
+3. Fraud detection.
+4. Automated delivery tracking.
+
+The assistant must not claim that these features are implemented.
+
+The assistant must not invent SQL database values.
+Live inventory and sales figures must come from the database
+helper functions.
+"""
+
+
+# =========================================================
+# GENERAL HELPERS
+# =========================================================
+
+def clean_number(value):
+
+    try:
+
+        if value is None:
+            return 0
+
+        if pd.isna(value):
+            return 0
+
+        return float(value)
+
+    except (ValueError, TypeError):
+
+        return 0
+
+
+def display_number(value):
+
+    number = clean_number(value)
+
+    if number.is_integer():
+        return str(int(number))
+
+    return f"{number:.2f}"
+
+
+def normalize_text(value):
+
+    return str(value or "").strip().lower()
+
+
+def normalize_records(data):
+
+    """
+    Converts DataFrame, list or dictionary into list of dictionaries.
+    """
+
+    if data is None:
+        return []
+
+    if isinstance(data, pd.DataFrame):
+
+        return data.to_dict(orient="records")
+
+    if isinstance(data, dict):
+
+        return [data]
+
+    if isinstance(data, list):
+
+        return data
+
+    return []
+
+
+def get_value(item, possible_names, default=None):
+
+    if not isinstance(item, dict):
+        return default
+
+    normalized = {
+        normalize_text(key): value
+        for key, value in item.items()
+    }
+
+    for name in possible_names:
+
+        key = normalize_text(name)
+
+        if key in normalized:
+            return normalized[key]
+
+    return default
+
+
+# =========================================================
+# INVENTORY DATA HELPERS
+# =========================================================
+
+def get_stock(item):
+
+    return clean_number(
+        get_value(
+            item,
+            [
+                "stock",
+                "available_stock",
+                "current_stock",
+                "total_stock",
+                "quantity"
+            ],
+            0
+        )
+    )
+
+
+def get_reorder(item):
+
+    return clean_number(
+        get_value(
+            item,
+            [
+                "reorder_level",
+                "reorder",
+                "minimum_stock",
+                "minimum_stock_level"
+            ],
+            0
+        )
+    )
+
+
+def get_batches(item):
+
+    return clean_number(
+        get_value(
+            item,
+            [
+                "active_batches",
+                "batch_count",
+                "total_batches"
+            ],
+            0
+        )
+    )
+
+
+def get_stock_status(item):
+
+    stock = get_stock(item)
+    reorder = get_reorder(item)
+
+    if stock <= reorder:
+        return "LOW STOCK"
+
+    return "AVAILABLE"
+
+
+def get_medicine_name(item):
+
+    return str(
+        get_value(
+            item,
+            [
+                "medicine_name",
+                "medicine",
+                "name",
+                "product_name"
+            ],
+            "Unknown"
+        )
+    )
+
+
+def get_medicine_id(item):
+
+    return str(
+        get_value(
+            item,
+            [
+                "medicine_id",
+                "id",
+                "product_id"
+            ],
+            ""
+        )
+    )
+
+
+def get_category(item):
+
+    return str(
+        get_value(
+            item,
+            [
+                "category",
+                "medicine_category",
+                "type"
+            ],
+            ""
+        )
+    )
+
+
+def get_inventory():
+
+    try:
+
+        data = get_live_inventory()
+
+        return normalize_records(data)
+
+    except Exception as e:
+
+        print("Inventory database error:", e)
+
+        return []
+
+
+# =========================================================
+# SALES DATA HELPERS
+# =========================================================
+
+def get_sales_data():
+
+    try:
+
+        data = get_live_sales_analytics()
+
+        return data
+
+    except Exception as e:
+
+        print("Sales database error:", e)
+
+        return None
+
+
+def get_sales_records():
+
+    return normalize_records(get_sales_data())
+
+
+# =========================================================
+# INVENTORY TABLE FORMATTING
+# =========================================================
+
+def format_table_header():
+
+    return (
+        "| Medicine ID | Medicine | Category | Stock | "
+        "Reorder Level | Active Batches | Status |\n"
+        "|---|---|---|---:|---:|---:|---|\n"
+    )
+
+
+
+def format_inventory_table(inventory):
+
+    if not inventory:
+        return "No inventory records are currently available."
+
+    print("\nDEBUG: INVENTORY RECORDS RECEIVED:", len(inventory))
+
+    response = "COMPLETE PHARMACY INVENTORY REPORT\n\n"
+    response += format_table_header()
+
+    for item in inventory:
+
+        print(
+            "FORMATTING:",
+            get_medicine_id(item),
+            get_medicine_name(item)
+        )
+
+        response += (
+            f"| {get_medicine_id(item)} "
+            f"| {get_medicine_name(item)} "
+            f"| {get_category(item)} "
+            f"| {display_number(get_stock(item))} "
+            f"| {display_number(get_reorder(item))} "
+            f"| {display_number(get_batches(item))} "
+            f"| {get_stock_status(item)} |\n"
+        )
+
+    response += f"\nTotal Medicines: {len(inventory)}"
+
+    response += (
+        f"\nTotal Available Stock: "
+        f"{display_number(sum(get_stock(x) for x in inventory))} units"
+    )
+
+    print("\nDEBUG: AMOXICILLIN PRESENT:",
+          any(get_medicine_id(x) == "M002" for x in inventory))
+
+    return response
+
+
+# =========================================================
+# INVENTORY SUMMARY
+# =========================================================
+
+def calculate_inventory_summary(inventory):
+
+    total_medicines = len(inventory)
+
+    total_stock = sum(
+        get_stock(item)
+        for item in inventory
+    )
+
+    total_batches = sum(
+        get_batches(item)
+        for item in inventory
+    )
+
+    low_stock = [
+        item for item in inventory
+        if get_stock(item) <= get_reorder(item)
+    ]
+
+    available = [
+        item for item in inventory
+        if get_stock(item) > get_reorder(item)
+    ]
+
+    return {
+        "total_medicines": total_medicines,
+        "total_stock": total_stock,
+        "total_batches": total_batches,
+        "low_stock_count": len(low_stock),
+        "available_count": len(available),
+        "low_stock": low_stock,
+        "available": available
+    }
+
+
+# =========================================================
+# CONVERSATION MEMORY
+# =========================================================
+
+def save_to_memory(question, answer):
+
+    conversation_history.append({
+        "question": question,
+        "answer": answer
+    })
+
+    while len(conversation_history) > MAX_HISTORY:
+
+        conversation_history.pop(0)
+
+
+def get_conversation_context():
+
+    if not conversation_history:
+        return "No previous conversation."
+
+    context = []
+
+    for item in conversation_history:
+
+        context.append(
+            f"User: {item['question']}\n"
+            f"Assistant: {item['answer']}"
+        )
+
+    return "\n".join(context)
+
+
+# =========================================================
+# QUESTION CLASSIFICATION
+# =========================================================
+
+def is_inventory_question(question):
+
+    q = normalize_text(question)
+
+    keywords = [
+        "inventory",
+        "stock",
+        "medicine",
+        "medicines",
+        "reorder",
+        "restock",
+        "batch",
+        "batches",
+        "pharmacy",
+        "available",
+        "shortage",
+        "category",
+        "quantity",
+        "lowest",
+        "highest",
+        "maximum",
+        "minimum",
+        "between",
+        "equal",
+        "greater",
+        "less",
+        "more than",
+        "below",
+        "above",
+        "not equal",
+        "total medicines",
+        "low stock",
+        "out of stock"
+    ]
+
+    return any(word in q for word in keywords)
+
+
+
+def is_sales_question(question):
+
+    q = normalize_text(question)
+
+    keywords = [
+        "sales",
+        "revenue",
+        "profit",
+        "sold",
+        "selling",
+        "billing",
+        "bill",
+        "sales summary",
+        "total units",
+        "gross profit"
+    ]
+
+    return any(word in q for word in keywords)
+
+
+
+def is_purchase_question(question):
+
+    q = normalize_text(question)
+
+    keywords = [
+        "purchase",
+        "purchases",
+        "purchased",
+        "purchase expenditure",
+        "purchase history",
+        "purchase amount",
+        "supplier purchase",
+        "units purchased",
+        "total purchased"
+    ]
+
+    return any(word in q for word in keywords)
+
+
+# =========================================================
+# MEDICINE RESOLUTION
+# =========================================================
+
+def resolve_medicine(question, inventory):
+
+    global last_medicine_id
+
+    q = normalize_text(question)
+
+    for item in inventory:
+
+        name = normalize_text(get_medicine_name(item))
+
+        if name and name in q:
+
+            last_medicine_id = get_medicine_id(item)
+
+            return item
+
+    for item in inventory:
+
+        medicine_id = normalize_text(get_medicine_id(item))
+
+        if medicine_id and medicine_id in q:
+
+            last_medicine_id = get_medicine_id(item)
+
+            return item
+
+    if last_medicine_id:
+
+        for item in inventory:
+
+            if get_medicine_id(item) == last_medicine_id:
+
+                follow_up_words = [
+                    "its",
+                    "it",
+                    "this medicine",
+                    "that medicine",
+                    "iska",
+                    "iski",
+                    "uska",
+                    "uski",
+                    "how many",
+                    "what about"
+                ]
+
+                if any(word in q for word in follow_up_words):
+
+                    return item
+
+    return None
+
+
+def format_medicine_response(medicine, question):
+
+    name = get_medicine_name(medicine)
+
+    stock = get_stock(medicine)
+
+    reorder = get_reorder(medicine)
+
+    batches = get_batches(medicine)
+
+    status = get_stock_status(medicine)
+
+    q = normalize_text(question)
+
+    if "batch" in q:
+
+        return (
+            f"{name} currently has "
+            f"{display_number(batches)} active batches."
+        )
+
+    if "reorder" in q:
+
+        return (
+            f"Medicine: {name}\n"
+            f"Reorder Level: {display_number(reorder)} units\n"
+            f"Available Stock: {display_number(stock)} units"
+        )
+
+    if "stock" in q or "available" in q:
+
+        return (
+            f"MEDICINE INVENTORY DETAILS\n\n"
+            f"Medicine: {name}\n"
+            f"Available Stock: {display_number(stock)} units\n"
+            f"Reorder Level: {display_number(reorder)} units\n"
+            f"Stock Status: {status}"
+        )
+
+    return (
+        f"Medicine: {name}\n"
+        f"Stock: {display_number(stock)} units\n"
+        f"Reorder Level: {display_number(reorder)} units\n"
+        f"Active Batches: {display_number(batches)}\n"
+        f"Status: {status}"
+    )
+
+
+# =========================================================
+# CATEGORY FILTER
+# =========================================================
+
+def detect_inventory_category_filter(question, inventory):
+
+    q = normalize_text(question)
+
+    categories = {
+        get_category(item)
+        for item in inventory
+        if get_category(item)
+    }
+
+    for category in sorted(categories, key=len, reverse=True):
+
+        if re.search(
+            r"\b" + re.escape(category.lower()) + r"\b",
+            q
+        ):
+
+            return category
+
+    return None
+
+
+# =========================================================
+# STOCK RANGE DETECTION
+# =========================================================
+
+def detect_stock_between_comparison(question):
+
+    q = normalize_text(question)
+
+    patterns = [
+        r"stock\s+between\s+(\d+)\s+and\s+(\d+)",
+        r"between\s+(\d+)\s+and\s+(\d+)\s+(?:units\s+)?stock",
+        r"stock\s+from\s+(\d+)\s+to\s+(\d+)",
+        r"available\s+stock\s+between\s+(\d+)\s+and\s+(\d+)"
+    ]
+
+    for pattern in patterns:
+
+        match = re.search(pattern, q)
+
+        if match:
+
+            first = int(match.group(1))
+            second = int(match.group(2))
+
+            return min(first, second), max(first, second)
+
+    return None
+
+
+def format_filtered_inventory(records, heading):
+
+    if not records:
+        return (
+            f"{heading}\n\n"
+            "No medicines matched the specified conditions."
+        )
+
+    response = heading + "\n\n"
+
+    response += (
+        "| Medicine | Stock | Reorder Level |\n"
+        "|---|---:|---:|\n"
+    )
+
+    for item in records:
+
+        response += (
+            f"| {get_medicine_name(item)} "
+            f"| {display_number(get_stock(item))} "
+            f"| {display_number(get_reorder(item))} |\n"
+        )
+
+    response += f"\nTotal Medicines Found: {len(records)}"
+
+    return response
+
+# =========================================================
+# STOCK NUMERIC COMPARISON
+# =========================================================
+
+def detect_numeric_stock_comparison(question):
+
+    q = normalize_text(question)
+
+    patterns = [
+        (r"stock\s+(?:greater than|more than|above|over)\s+(\d+)", ">"),
+        (r"stock\s+(?:less than|below|under)\s+(\d+)", "<"),
+        (r"stock\s+(?:equal to|equals|exactly)\s+(\d+)", "=="),
+        (r"stock\s+at least\s+(\d+)", ">="),
+        (r"stock\s+at most\s+(\d+)", "<=")
+    ]
+
+    for pattern, operator in patterns:
+
+        match = re.search(pattern, q)
+
+        if match:
+
+            return operator, float(match.group(1))
+
+    return None
+
+
+# =========================================================
+# REORDER NUMERIC COMPARISON
+# =========================================================
+
+
+def detect_reorder_numeric_comparison(question):
+
+    q = normalize_text(question)
+
+    number_pattern = r"(\d+(?:\.\d+)?)"
+
+    patterns = [
+
+        # Not Equal to
+        (
+            rf"reorder level\s+not equal to\s+{number_pattern}",
+            "!="
+        ),
+
+        # Greater than or equal to
+        (
+            rf"reorder level\s+(?:greater than or equal to|at least)\s+{number_pattern}",
+            ">="
+        ),
+
+        # Less than or equal to
+        (
+            rf"reorder level\s+(?:less than or equal to|at most)\s+{number_pattern}",
+            "<="
+        ),
+
+        # Greater than
+        (
+            rf"reorder level\s+(?:greater than|more than|above|over)\s+{number_pattern}",
+            ">"
+        ),
+
+        # Less than
+        (
+            rf"reorder level\s+(?:less than|below|under)\s+{number_pattern}",
+            "<"
+        ),
+
+        # Equal to
+        (
+            rf"reorder level\s+(?:equal to|equals|exactly)\s+{number_pattern}",
+            "=="
+        )
+    ]
+
+    for pattern, operator in patterns:
+
+        match = re.search(pattern, q)
+
+        if match:
+            return operator, float(match.group(1))
+
+    return None
+
+
+# =========================================================
+# COMBINED STOCK + REORDER FILTER
+# =========================================================
+
+def compare_values(first, operator, second):
+
+    if operator == ">":
+        return first > second
+
+    if operator == "<":
+        return first < second
+
+    if operator == ">=":
+        return first >= second
+
+    if operator == "<=":
+        return first <= second
+
+    if operator == "==":
+        return first == second
+
+    if operator == "!=":
+        return first != second
+
+    return False
+
+
+
+
+
+
+
+
+def detect_combined_stock_reorder_filter(question, inventory):
+
+    q = normalize_text(question)
+
+    stock_range = detect_stock_between_comparison(q)
+
+    if not stock_range:
+        return None
+
+    minimum_stock, maximum_stock = stock_range
+
+    conditions = []
+
+    # --------------------------------------------------
+    # COLUMN-TO-COLUMN COMPARISONS
+    # --------------------------------------------------
+
+
+    column_patterns = [
+
+        # Reorder level compared with stock
+        (r"reorder level\s+(?:is\s+)?not equal to\s+stock", "!="),
+        (r"reorder level\s+(?:is\s+)?different from\s+stock", "!="),
+        (r"reorder level\s+(?:is\s+)?greater than or equal to\s+stock", ">="),
+        (r"reorder level\s+(?:is\s+)?less than or equal to\s+stock", "<="),
+        (r"reorder level\s+(?:is\s+)?greater than\s+stock", ">"),
+        (r"reorder level\s+(?:is\s+)?less than\s+stock", "<"),
+        (r"reorder level\s+(?:is\s+)?equal to\s+stock", "=="),
+        (r"reorder level\s+(?:is\s+)?same as\s+stock", "=="),
+
+        # Stock compared with reorder level
+        (r"stock\s+(?:is\s+)?not equal to\s+reorder level", "!="),
+        (r"stock\s+(?:is\s+)?different from\s+reorder level", "!="),
+        (r"stock\s+(?:is\s+)?greater than or equal to\s+reorder level", "<="),
+        (r"stock\s+(?:is\s+)?less than or equal to\s+reorder level", ">="),
+        (r"stock\s+(?:is\s+)?greater than\s+reorder level", "<"),
+        (r"stock\s+(?:is\s+)?less than\s+reorder level", ">"),
+        (r"stock\s+(?:is\s+)?equal to\s+reorder level", "=="),
+        (r"stock\s+(?:is\s+)?same as\s+reorder level", "=="),
+
+        # Natural language comparisons
+        (r"stock\s+(?:is\s+)?below\s+(?:the\s+|their\s+)?reorder level", ">"),
+        (r"stock\s+(?:is\s+)?under\s+(?:the\s+|their\s+)?reorder level", ">"),
+        (r"stock\s+(?:is\s+)?above\s+(?:the\s+|their\s+)?reorder level", "<"),
+        (r"stock\s+(?:is\s+)?over\s+(?:the\s+|their\s+)?reorder level", "<"),
+        (r"below\s+(?:the\s+|its\s+|their\s+)?reorder level", ">"),
+        (r"under\s+(?:the\s+|its\s+|their\s+)?reorder level", ">")
+    ]
+
+    for pattern, operator in column_patterns:
+
+        if re.search(pattern, q):
+
+            conditions.append({
+                "operator": operator,
+                "value": None,
+                "type": "stock",
+                "field": "reorder"
+            })
+
+            break
+
+    # --------------------------------------------------
+    # NUMERIC COMPARISON PATTERNS
+    # --------------------------------------------------
+
+    number_pattern = r"(\d+(?:\.\d+)?)"
+
+    numeric_patterns = [
+
+        (
+            rf"(?:(reorder level|stock)\s+)?(?:is\s+)?(?:greater than or equal to|at least)\s+{number_pattern}",
+            ">="
+        ),
+
+        (
+            rf"(?:(reorder level|stock)\s+)?(?:is\s+)?(?:less than or equal to|at most)\s+{number_pattern}",
+            "<="
+        ),
+
+        (
+            rf"(?:(reorder level|stock)\s+)?(?:is\s+)?(?:greater than|more than|above|over)\s+{number_pattern}",
+            ">"
+        ),
+
+        (
+            rf"(?:(reorder level|stock)\s+)?(?:is\s+)?(?:less than|below|under)\s+{number_pattern}",
+            "<"
+        ),
+
+        (
+            rf"(?<!or )(?:(reorder level|stock)\s+)?(?:is\s+)?(?:equal to|equals|exactly)\s+{number_pattern}",
+            "=="
+        )
+    ]
+
+    # --------------------------------------------------
+    # EXTRACT CONDITIONS IN ORIGINAL QUESTION ORDER
+    # --------------------------------------------------
+
+    all_matches = []
+
+    for pattern, operator in numeric_patterns:
+
+        for match in re.finditer(pattern, q):
+
+            all_matches.append({
+                "start": match.start(),
+                "operator": operator,
+                "field": match.group(1),
+                "value": float(match.group(2))
+            })
+
+    all_matches.sort(key=lambda x: x["start"])
+
+    last_field = "reorder"
+
+    for match in all_matches:
+
+        if match["field"] is not None:
+            last_field = match["field"].lower()
+
+        conditions.append({
+            "operator": match["operator"],
+            "value": match["value"],
+            "type": "numeric",
+            "field": last_field
+        })
+
+    if not conditions:
+        return None
+
+    # --------------------------------------------------
+    # APPLY ALL CONDITIONS
+    # --------------------------------------------------
+
+    filtered = []
+
+    for item in inventory:
+
+        stock = get_stock(item)
+        reorder = get_reorder(item)
+
+        # Initial stock range
+        if not (minimum_stock <= stock <= maximum_stock):
+            continue
+
+        matches_all = True
+
+        for condition in conditions:
+
+            if condition["type"] == "stock":
+
+                left_value = reorder
+                right_value = stock
+
+            elif condition["field"] == "stock":
+
+                left_value = stock
+                right_value = condition["value"]
+
+            else:
+
+                left_value = reorder
+                right_value = condition["value"]
+
+            if not compare_values(
+                left_value,
+                condition["operator"],
+                right_value
+            ):
+
+                matches_all = False
+                break
+
+        if matches_all:
+            filtered.append(item)
+
+    first_condition = conditions[0]
+
+    return {
+        "records": filtered,
+        "minimum_stock": minimum_stock,
+        "maximum_stock": maximum_stock,
+        "operator": first_condition["operator"],
+        "numeric_value": first_condition["value"],
+        "conditions": conditions
+    }
+
+
+# =========================================================
+# INVENTORY RANKING
+# =========================================================
+
+
+def detect_inventory_ranking_intent(question):
+
+    q = normalize_text(question)
+
+    # Highest reorder level
+    if any(phrase in q for phrase in [
+        "highest reorder",
+        "maximum reorder",
+        "highest reorder level",
+        "maximum reorder level",
+        "largest reorder"
+    ]):
+        return "highest_reorder"
+
+    # Lowest reorder level
+    if any(phrase in q for phrase in [
+        "lowest reorder",
+        "minimum reorder",
+        "lowest reorder level",
+        "minimum reorder level",
+        "smallest reorder"
+    ]):
+        return "lowest_reorder"
+
+    # Highest available stock
+    if any(phrase in q for phrase in [
+        "highest stock",
+        "maximum stock",
+        "highest available stock",
+        "maximum available stock",
+        "most available stock",
+        "largest stock"
+    ]):
+        return "highest_stock"
+
+    # Lowest available stock
+    if any(phrase in q for phrase in [
+        "lowest stock",
+        "minimum stock",
+        "lowest available stock",
+        "minimum available stock",
+        "least available stock",
+        "least stock",
+        "smallest stock"
+    ]):
+        return "lowest_stock"
+
+    return None
+
+
+def fast_inventory_ranking_response(question, inventory):
+
+    intent = detect_inventory_ranking_intent(question)
+
+    if not intent or not inventory:
+        return None
+
+    if intent == "highest_reorder":
+
+        value = max(get_reorder(x) for x in inventory)
+
+        records = [
+            x for x in inventory
+            if get_reorder(x) == value
+        ]
+
+        heading = "MEDICINES WITH HIGHEST REORDER LEVEL"
+
+    elif intent == "lowest_reorder":
+
+        value = min(get_reorder(x) for x in inventory)
+
+        records = [
+            x for x in inventory
+            if get_reorder(x) == value
+        ]
+
+        heading = "MEDICINES WITH LOWEST REORDER LEVEL"
+
+    elif intent == "highest_stock":
+
+        value = max(get_stock(x) for x in inventory)
+
+        records = [
+            x for x in inventory
+            if get_stock(x) == value
+        ]
+
+        heading = "MEDICINE WITH HIGHEST AVAILABLE STOCK"
+
+    else:
+
+        value = min(get_stock(x) for x in inventory)
+
+        records = [
+            x for x in inventory
+            if get_stock(x) == value
+        ]
+
+        heading = "MEDICINE WITH LOWEST AVAILABLE STOCK"
+
+    response = heading + "\n\n"
+
+    for item in records:
+
+        if "reorder" in intent:
+
+            response += (
+                f"Medicine: {get_medicine_name(item)}\n"
+                f"Reorder Level: {display_number(value)} units\n\n"
+            )
+
+        else:
+
+            response += (
+                f"Medicine: {get_medicine_name(item)}\n"
+                f"Available Stock: {display_number(value)} units\n\n"
+            )
+
+    return response.strip()
+
+
+
+def fast_expiring_batches_response(question):
+
+    q = normalize_text(question)
+
+    expiry_keywords = [
+        "expiring",
+        "expiry",
+        "expire",
+        "expires"
+    ]
+
+    if not any(word in q for word in expiry_keywords):
+        return None
+
+    batches = get_expiring_batches(90)
+
+    if not batches:
+        return (
+            "No medicine batches are expiring "
+            "within the next 90 days."
+        )
+
+    response = (
+        "MEDICINE BATCHES EXPIRING WITHIN 90 DAYS\n\n"
+    )
+
+    total_quantity = 0
+    critical_count = 0
+    warning_count = 0
+    upcoming_count = 0
+
+    for batch in batches:
+
+        quantity = batch["quantity"] or 0
+        days = batch["days_remaining"]
+
+        total_quantity += quantity
+
+        if days <= 30:
+            status = "CRITICAL"
+            critical_count += 1
+
+        elif days <= 60:
+            status = "WARNING"
+            warning_count += 1
+
+        else:
+            status = "UPCOMING"
+            upcoming_count += 1
+
+        response += (
+            f"Medicine: {batch['medicine_name']}\n"
+            f"Batch Number: {batch['batch_number']}\n"
+            f"Quantity: {quantity}\n"
+            f"Expiry Date: {batch['expiry_date']}\n"
+            f"Days Remaining: {days}\n"
+            f"Expiry Status: {status}\n\n"
+        )
+
+    response += (
+        "EXPIRY ALERT SUMMARY\n\n"
+        f"Critical Batches (0-30 Days): {critical_count}\n"
+        f"Warning Batches (31-60 Days): {warning_count}\n"
+        f"Upcoming Batches (61-90 Days): {upcoming_count}\n\n"
+        f"Total Expiring Batches: {len(batches)}\n"
+        f"Total Affected Stock: {total_quantity} units"
+    )
+
+    return response
+
+
+def fast_medicine_batch_response(question):
+
+    q = normalize_text(question)
+
+# Let general expiry questions reach inventory handling
+    expiry_keywords = [
+    "expiring within",
+    "expire within",
+    "expiry within",
+    "expiring soon",
+    "expiry monitoring",
+    "expiry report",
+    "batches expiring",
+    "batch expiry"
+     ]
+
+    if any(keyword in q for keyword in expiry_keywords):
+      return None
+
+# Only handle individual medicine batch questions
+    if "batch" not in q and "batches" not in q:
+      return None
+
+    # Get live inventory
+    inventory = get_inventory()
+
+    # Identify medicine explicitly mentioned in question
+    medicine = resolve_medicine(question, inventory)
+
+    # Do not use previous conversation medicine automatically
+    if not medicine:
+        return (
+            "Please specify the medicine name "
+            "to view its active batches."
+        )
+
+    medicine_name = get_medicine_name(medicine)
+
+    # Fetch active, non-expired batches
+    batches = get_medicine_batches(medicine_name)
+
+    if not batches:
+        return (
+            f"No active batches found for {medicine_name}. "
+            "The medicine currently has no available batch stock."
+        )
+
+    total_quantity = 0
+
+    response = f"ACTIVE BATCH DETAILS - {medicine_name}\n\n"
+
+    for batch in batches:
+
+        quantity = batch["quantity"] or 0
+        total_quantity += quantity
+
+        response += (
+            f"Batch Number: {batch['batch_number']}\n"
+            f"Quantity: {quantity}\n"
+            f"Expiry Date: {batch['expiry_date']}\n\n"
+        )
+
+    response += (
+        f"Total Active Batches: {len(batches)}\n"
+        f"Total Batch Stock: {total_quantity} units"
+    )
+
+    return response
+
+# =========================================================
+# INVENTORY RESPONSE
+# =========================================================
+
+
+def fast_inventory_response(question):
+
+    inventory = get_inventory()
+
+    if not inventory:
+        return "Unable to retrieve live inventory data from SQL Server."
+
+    q = normalize_text(question)
+
+    # 1. Combined stock range and reorder filter
+
+    combined = detect_combined_stock_reorder_filter(
+        question,
+        inventory
+    )
+
+    if combined is not None:
+
+        comparison_labels = {
+            "!=": "NOT EQUAL TO",
+            "==": "EQUAL TO",
+            ">": "GREATER THAN",
+            ">=": "GREATER THAN OR EQUAL TO",
+            "<": "LESS THAN",
+            "<=": "LESS THAN OR EQUAL TO"
+        }
+
+        condition_parts = []
+
+        for condition in combined["conditions"]:
+
+            operator = condition["operator"]
+
+            comparison_text = comparison_labels.get(
+                operator,
+                "MATCHING"
+            )
+
+            if condition["type"] == "numeric":
+
+                field_name = (
+                    "STOCK"
+                    if condition["field"] == "stock"
+                    else "REORDER LEVEL"
+                )
+
+                condition_text = (
+                    f"{field_name} "
+                    f"{comparison_text} "
+                    f"{display_number(condition['value'])}"
+                )
+
+            else:
+
+                condition_text = (
+                    f"REORDER LEVEL "
+                    f"{comparison_text} STOCK"
+                )
+
+            condition_parts.append(condition_text)
+
+        condition_text = " AND ".join(condition_parts)
+
+        heading = (
+            f"MEDICINES WITH STOCK BETWEEN "
+            f"{combined['minimum_stock']} AND "
+            f"{combined['maximum_stock']} "
+            f"AND {condition_text}"
+        )
+
+        return format_filtered_inventory(
+            combined["records"],
+            heading
+        )
+
+    # 2. Ranking questions
+
+    ranking = fast_inventory_ranking_response(
+        question,
+        inventory
+    )
+
+    if ranking is not None:
+        return ranking
+
+
+
+    # COMPLETE INVENTORY SUMMARY - MUST RUN BEFORE LOW STOCK FILTER
+
+    if (
+        "inventory summary" in q
+        or "complete inventory" in q
+        or "inventory overview" in q
+        or "full inventory" in q
+        or "inventory report" in q
+    ):
+
+        total_medicines = len(inventory)
+
+        active_batches = sum(
+            get_batches(item) for item in inventory
+        )
+
+        total_stock = sum(
+            get_stock(item) for item in inventory
+        )
+
+        available_items = [
+            item for item in inventory
+            if get_stock(item) > get_reorder(item)
+        ]
+
+        low_stock_items = [
+            item for item in inventory
+            if get_stock(item) > 0
+            and get_stock(item) <= get_reorder(item)
+        ]
+
+        out_of_stock_items = [
+            item for item in inventory
+            if get_stock(item) <= 0
+        ]
+
+        return (
+            "COMPLETE INVENTORY SUMMARY\n\n"
+            f"Total Medicines: {total_medicines}\n"
+            f"Total Active Batches: {display_number(active_batches)}\n"
+            f"Total Stock Units: {display_number(total_stock)}\n"
+            f"Available Medicines: {len(available_items)}\n"
+            f"Low Stock Medicines: {len(low_stock_items)}\n"
+            f"Out of Stock Medicines: {len(out_of_stock_items)}"
+        )
+
+
+    # ACTIVE MEDICINE BATCH COUNT - BEFORE AVAILABILITY FILTER
+
+    # ACTIVE MEDICINE BATCH COUNT
+
+    if (
+        ("active" in q and ("batch" in q or "batches" in q))
+        or "total batches" in q
+    ):
+
+        total_batches = sum(
+            get_batches(item) for item in inventory
+        )
+
+        return (
+            f"The pharmacy currently has "
+            f"{display_number(total_batches)} active batches."
+        )
+
+
+
+        # Available stock NOT between two quantities
+
+    stock_not_between_match = re.search(
+        r"(?:available\s+)?stock\s+(?:is\s+)?not\s+between\s+(\d+)\s+and\s+(\d+)",
+        q
+    )
+
+    if stock_not_between_match:
+
+        lower_limit = int(stock_not_between_match.group(1))
+        upper_limit = int(stock_not_between_match.group(2))
+
+        if lower_limit > upper_limit:
+            lower_limit, upper_limit = upper_limit, lower_limit
+
+        filtered = [
+            item for item in inventory
+            if (
+                get_stock(item) < lower_limit
+                or get_stock(item) > upper_limit
+            )
+        ]
+
+        return format_filtered_inventory(
+            filtered,
+            f"MEDICINES WITH AVAILABLE STOCK NOT BETWEEN {lower_limit} AND {upper_limit} UNITS"
+        )
+
+
+        # Available stock between two quantities
+
+    stock_range_match = re.search(
+        r"(?:available\s+)?stock\s+(?:is\s+)?between\s+(\d+)\s+and\s+(\d+)",
+        q
+    )
+
+    if stock_range_match:
+
+        lower_limit = int(stock_range_match.group(1))
+        upper_limit = int(stock_range_match.group(2))
+
+        if lower_limit > upper_limit:
+            lower_limit, upper_limit = upper_limit, lower_limit
+
+        filtered = [
+            item for item in inventory
+            if lower_limit <= get_stock(item) <= upper_limit
+        ]
+
+        return format_filtered_inventory(
+            filtered,
+            f"MEDICINES WITH AVAILABLE STOCK BETWEEN {lower_limit} AND {upper_limit} UNITS"
+        )
+
+
+
+    # Numeric reorder level comparison
+
+
+    reorder_match = re.search(
+      r"reorder(?:\s+level)?\s+(?:is\s+)?"
+      r"(not equal to|greater than or equal to|less than or equal to|"
+      r"greater than|more than|above|over|"
+      r"less than|below|under|"
+      r"exactly equal to|equal to|exactly|at most|at least)\s+(\d+)",
+      q
+    )
+
+
+    if reorder_match:
+
+        operator = reorder_match.group(1)
+        limit = int(reorder_match.group(2))
+
+        if operator == "not equal to":
+
+            filtered = [
+                item for item in inventory
+                if get_reorder(item) != limit
+            ]
+
+            title = f"MEDICINES WITH REORDER LEVEL NOT EQUAL TO {limit}"
+
+        elif operator in ("greater than", "more than", "above", "over"):
+
+            filtered = [
+                item for item in inventory
+                if get_reorder(item) > limit
+            ]
+
+            title = f"MEDICINES WITH REORDER LEVEL ABOVE {limit}"
+
+        elif operator in ("greater than or equal to", "at least"):
+
+            filtered = [
+                item for item in inventory
+                if get_reorder(item) >= limit
+            ]
+
+            title = f"MEDICINES WITH REORDER LEVEL GREATER THAN OR EQUAL TO {limit}"
+
+        elif operator in ("less than", "below", "under"):
+
+            filtered = [
+                item for item in inventory
+                if get_reorder(item) < limit
+            ]
+
+            title = f"MEDICINES WITH REORDER LEVEL BELOW {limit}"
+
+        elif operator in ("less than or equal to", "at most"):
+
+            filtered = [
+                item for item in inventory
+                if get_reorder(item) <= limit
+            ]
+
+            title = f"MEDICINES WITH REORDER LEVEL LESS THAN OR EQUAL TO {limit}"
+
+        elif operator in ("exactly equal to", "equal to", "exactly"):
+
+             filtered = [
+                item for item in inventory
+                if get_reorder(item) == limit
+            ]
+
+             title = f"MEDICINES WITH REORDER LEVEL EQUAL TO {limit}"
+
+
+
+        else:
+
+            filtered = [
+                item for item in inventory
+                if get_reorder(item) == limit
+            ]
+
+            title = f"MEDICINES WITH REORDER LEVEL EQUAL TO {limit}"
+
+        return format_filtered_inventory(filtered, title)
+
+
+
+        # Numeric available stock comparison
+
+    stock_limit_match = re.search(
+        r"(?:available\s+)?stock\s+(?:is\s+)?"
+        r"(not equal to|less than or equal to|greater than or equal to|"
+        r"less than|below|under|greater than|more than|above|over|"
+        r"exactly|equal to|at most|at least)\s+(\d+)",
+        q
+    )
+
+    if stock_limit_match:
+
+        operator = stock_limit_match.group(1)
+        limit = int(stock_limit_match.group(2))
+
+        if operator == "not equal to":
+
+            filtered = [
+                item for item in inventory
+                if get_stock(item) != limit
+            ]
+
+            title = f"MEDICINES WITH STOCK NOT EQUAL TO {limit} UNITS"
+
+        elif operator in ("less than", "below", "under"):
+
+            filtered = [
+                item for item in inventory
+                if get_stock(item) < limit
+            ]
+
+            title = f"MEDICINES WITH AVAILABLE STOCK BELOW {limit} UNITS"
+
+        elif operator in ("less than or equal to", "at most"):
+
+            filtered = [
+                item for item in inventory
+                if get_stock(item) <= limit
+            ]
+
+            title = f"MEDICINES WITH AVAILABLE STOCK LESS THAN OR EQUAL TO {limit} UNITS"
+
+        elif operator in ("greater than", "more than", "above", "over"):
+
+            filtered = [
+                item for item in inventory
+                if get_stock(item) > limit
+            ]
+
+            title = f"MEDICINES WITH AVAILABLE STOCK ABOVE {limit} UNITS"
+
+        elif operator in ("greater than or equal to", "at least"):
+
+            filtered = [
+                item for item in inventory
+                if get_stock(item) >= limit
+            ]
+
+            title = f"MEDICINES WITH AVAILABLE STOCK GREATER THAN OR EQUAL TO {limit} UNITS"
+
+        else:
+
+            filtered = [
+                item for item in inventory
+                if get_stock(item) == limit
+            ]
+
+            title = f"MEDICINES WITH EXACTLY {limit} UNITS AVAILABLE STOCK"
+
+        return format_filtered_inventory(filtered, title)
+
+
+# Strict stock above reorder level
+
+    if (
+    re.search(
+        r"stock\s+(?:is\s+)?(?:strictly\s+)?"
+        r"(?:greater than|above|over)\s+"
+        r"(?:the\s+|their\s+)?reorder level",
+        q
+    )
+    ):
+
+        filtered = [
+          item for item in inventory
+          if get_stock(item) > get_reorder(item)
+        ]
+
+        return format_filtered_inventory(
+          filtered,
+          "MEDICINES WITH STOCK ABOVE REORDER LEVEL"
+       )
+
+
+    # 3. Stock range
+
+    stock_range = detect_stock_between_comparison(question)
+
+    if stock_range:
+
+        minimum, maximum = stock_range
+
+        filtered = [
+            item for item in inventory
+            if minimum <= get_stock(item) <= maximum
+        ]
+
+        return format_filtered_inventory(
+            filtered,
+            f"MEDICINES WITH STOCK BETWEEN {minimum} AND {maximum}"
+        )
+
+    # 4. Numeric stock comparison
+
+    numeric_stock = detect_numeric_stock_comparison(question)
+
+    if numeric_stock:
+
+        return fast_numeric_stock_response(
+            question,
+            inventory
+        )
+
+        # Reorder level NOT between two quantities
+
+    reorder_not_between_match = re.search(
+        r"reorder(?:\s+level)?\s+(?:is\s+)?not\s+between\s+(\d+)\s+and\s+(\d+)",
+        q
+    )
+
+    if reorder_not_between_match:
+
+        lower_limit = int(reorder_not_between_match.group(1))
+        upper_limit = int(reorder_not_between_match.group(2))
+
+        if lower_limit > upper_limit:
+            lower_limit, upper_limit = upper_limit, lower_limit
+
+        filtered = [
+            item for item in inventory
+            if (
+                get_reorder(item) < lower_limit
+                or get_reorder(item) > upper_limit
+            )
+        ]
+
+        return format_filtered_inventory(
+            filtered,
+            f"MEDICINES WITH REORDER LEVEL NOT BETWEEN {lower_limit} AND {upper_limit}"
+        )
+
+        # Reorder level between two quantities
+
+    reorder_range_match = re.search(
+        r"reorder(?:\s+level)?\s+(?:is\s+)?between\s+(\d+)\s+and\s+(\d+)",
+        q
+    )
+
+    if reorder_range_match:
+
+        lower_limit = int(reorder_range_match.group(1))
+        upper_limit = int(reorder_range_match.group(2))
+
+        if lower_limit > upper_limit:
+            lower_limit, upper_limit = upper_limit, lower_limit
+
+        filtered = [
+            item for item in inventory
+            if lower_limit <= get_reorder(item) <= upper_limit
+        ]
+
+        return format_filtered_inventory(
+            filtered,
+            f"MEDICINES WITH REORDER LEVEL BETWEEN {lower_limit} AND {upper_limit}"
+        )
+
+    # 5. Numeric reorder comparison
+
+    reorder_comparison = detect_reorder_numeric_comparison(question)
+
+    if reorder_comparison:
+
+        operator, value = reorder_comparison
+
+        filtered = [
+            item for item in inventory
+            if compare_values(
+                get_reorder(item),
+                operator,
+                value
+            )
+        ]
+
+        return format_filtered_inventory(
+            filtered,
+            "MEDICINES MATCHING REORDER LEVEL CONDITION"
+        )
+
+       # 6. Stock NOT equal to reorder level
+
+    if (
+        "stock" in q
+        and "reorder" in q
+        and (
+            "not equal" in q
+            or "different from" in q
+        )
+    ):
+
+        filtered = [
+            item for item in inventory
+            if get_stock(item) != get_reorder(item)
+        ]
+
+        return format_filtered_inventory(
+            filtered,
+            "MEDICINES WITH STOCK NOT EQUAL TO REORDER LEVEL"
+        )
+
+    # 7. Equal stock and reorder level
+
+    elif (
+        "stock" in q
+        and "reorder" in q
+        and (
+            "equal" in q
+            or "same" in q
+        )
+    ):
+
+        filtered = [
+            item for item in inventory
+            if get_stock(item) == get_reorder(item)
+        ]
+
+        return format_filtered_inventory(
+            filtered,
+            "MEDICINES WITH EQUAL STOCK AND REORDER LEVEL"
+        )
+
+
+
+
+# Strict stock below reorder level
+
+    if re.search(
+        r"stock\s+(?:is\s+)?(?:strictly\s+)?less than\s+(?:the\s+|their\s+)?reorder level",
+        q
+    ):
+
+        filtered = [
+            item for item in inventory
+            if get_stock(item) < get_reorder(item)
+        ]
+
+        return format_filtered_inventory(
+           filtered,
+           "MEDICINES WITH STOCK LESS THAN REORDER LEVEL"
+       )
+
+    # 8. Low stock medicines
+
+    if (
+        "low stock" in q
+        or "restock" in q
+        or "shortage" in q
+        or "requiring restocking" in q
+    ):
+
+        filtered = [
+            item for item in inventory
+            if get_stock(item) <= get_reorder(item)
+        ]
+
+        return format_filtered_inventory(
+            filtered,
+            "MEDICINES REQUIRING RESTOCKING"
+        )
+
+    # List medicines currently low in stock
+    if (
+       "low stock" in q
+        or "low in stock" in q
+        or "restock" in q
+    ) and (
+       "which" in q
+        or "list" in q
+        or "show" in q
+        or "medicines" in q
+   ):
+        low_stock_items = [
+           item for item in inventory
+           if get_stock(item) > 0
+           and get_stock(item) <= get_reorder(item)
+        ]
+
+        return format_filtered_inventory(
+          low_stock_items,
+          "MEDICINES CURRENTLY LOW IN STOCK"
+       )
+
+
+        # Count currently low-stock medicines
+
+    if (
+        re.search(r"\b(how many|number of|count)\b", q)
+        and re.search(r"\blow[\s-]*stock\b|\blow in stock\b", q)
+    ):
+
+        low_stock_items = [
+            item for item in inventory
+            if get_stock(item) <= get_reorder(item)
+        ]
+
+        return (
+            f"There are {len(low_stock_items)} medicines "
+            f"currently low in stock."
+        )
+
+
+        # Total available stock quantity
+
+    if (
+        re.search(r"\b(how many|total|overall)\b", q)
+        and re.search(
+            r"\b(total units|units of medicine|stock quantity|"
+            r"available units)\b",
+            q
+        )
+        and re.search(r"\b(pharmacy|medicine|inventory|stock)\b", q)
+    ):
+
+        total_stock = sum(
+            get_stock(item) for item in inventory
+        )
+
+        return (
+            f"The pharmacy currently has "
+            f"{total_stock} units of available medicine stock."
+        )
+
+
+    # 9. Count medicines currently available in inventory
+    # Available means stock greater than zero.
+    # It includes both AVAILABLE and LOW STOCK medicines.
+
+    if (
+        re.search(r"\b(how many|number of|count|total)\b", q)
+        and (
+            "available in inventory" in q
+            or "available in stock" in q
+            or "currently available" in q
+            or "medicines available" in q
+        )
+    ):
+
+        available_items = [
+            item for item in inventory
+            if get_stock(item) > 0
+        ]
+
+        low_stock_items = [
+            item for item in inventory
+            if get_stock(item) > 0
+            and get_stock(item) <= get_reorder(item)
+        ]
+
+        sufficient_stock_items = [
+            item for item in inventory
+            if get_stock(item) > get_reorder(item)
+        ]
+
+        out_of_stock_items = [
+            item for item in inventory
+            if get_stock(item) <= 0
+        ]
+
+        return (
+            f"There are {len(available_items)} medicines "
+            f"currently available in inventory.\n\n"
+            f"AVAILABLE status: {len(sufficient_stock_items)} medicines\n"
+            f"LOW STOCK status: {len(low_stock_items)} medicines\n"
+            f"OUT OF STOCK: {len(out_of_stock_items)} medicines."
+        )
+
+    # Medicines with sufficient stock only
+
+    if "available medicines" in q or "sufficient stock" in q:
+
+        filtered = [
+            item for item in inventory
+            if get_stock(item) > get_reorder(item)
+        ]
+
+        return format_filtered_inventory(
+            filtered,
+            "MEDICINES WITH SUFFICIENT STOCK"
+        )
+
+
+
+            # COUNT OUT-OF-STOCK MEDICINES
+
+    if (
+        re.search(r"\b(how many|number of|count|total)\b", q)
+        and (
+            "out of stock" in q
+            or "out-of-stock" in q
+        )
+    ):
+
+        out_of_stock_items = [
+            item for item in inventory
+            if get_stock(item) <= 0
+        ]
+
+        return (
+            f"There are {len(out_of_stock_items)} "
+            f"medicines currently out of stock."
+        )
+
+
+
+            # Count currently available medicines
+
+    if (
+        re.search(r"\b(how many|number of|count)\b", q)
+        and re.search(
+            r"\bavailable\s+(?:in\s+)?stock\b|\bcurrently available\b",
+            q
+        )
+    ):
+
+        available_items = [
+            item for item in inventory
+            if get_stock(item) > get_reorder(item)
+        ]
+
+        return (
+            f"There are {len(available_items)} medicines "
+            f"currently available in stock."
+        )
+
+
+    # 9. Individual medicine
+    # IMPORTANT: Must execute before complete inventory summary.
+
+    medicine = resolve_medicine(question, inventory)
+
+    if medicine:
+
+        return format_medicine_response(
+            medicine,
+            question
+        )
+
+    # 10. Inventory totals
+
+    if (
+        "total medicines" in q
+        or "how many medicines" in q
+        or "number of medicines" in q
+    ):
+
+        return (
+            f"There are {len(inventory)} medicines "
+            "registered in the pharmacy inventory."
+        )
+
+    if "total stock" in q or "total available stock" in q:
+
+        total = sum(get_stock(x) for x in inventory)
+
+        return (
+            f"Total available pharmacy stock: "
+            f"{display_number(total)} units."
+        )
+
+    if "active batches" in q or "total batches" in q:
+
+        total = sum(get_batches(x) for x in inventory)
+
+        return (
+            f"The pharmacy currently has "
+            f"{display_number(total)} active batches."
+        )
+
+    # 11. Inventory summary
+
+    if (
+        "inventory summary" in q
+        or "inventory overview" in q
+        or "complete inventory" in q
+        or "full inventory" in q
+        or "inventory report" in q
+        or "all medicines" in q
+    ):
+
+        return format_inventory_table(inventory)
+
+    # 12. Stock percentage
+
+    if "percentage" in q and "stock" in q:
+
+        total = sum(get_stock(x) for x in inventory)
+
+        if total == 0:
+            return "Total stock is zero."
+
+        response = "MEDICINE STOCK DISTRIBUTION\n\n"
+
+        for item in inventory:
+
+            percentage = (
+                get_stock(item) / total
+            ) * 100
+
+            response += (
+                f"{get_medicine_name(item)}: "
+                f"{percentage:.2f}%\n"
+            )
+
+        return response
+
+    return None
+
+
+# =========================================================
+# SALES RESPONSE HELPERS
+# =========================================================
+
+def find_numeric_field(records, possible_names):
+
+    for record in records:
+
+        value = get_value(
+            record,
+            possible_names,
+            None
+        )
+
+        if value is not None:
+
+            return clean_number(value)
+
+    return None
+
+
+
+def fast_sales_response(question):
+
+    data = get_sales_data()
+
+    if data is None:
+        return "Unable to retrieve live sales data from SQL Server."
+
+    q = normalize_text(question)
+
+
+    print("DEBUG QUESTION:", repr(q))
+    print("DEBUG ACTIVE:", "active" in q)
+    print("DEBUG BATCH:", "batch" in q or "batches" in q)
+
+    # Convert data into records
+    if isinstance(data, pd.DataFrame):
+        records = data.to_dict(orient="records")
+
+    elif isinstance(data, dict):
+        records = [data]
+
+    elif isinstance(data, list):
+        records = data
+
+    else:
+        return "Sales data is available in an unsupported format."
+
+    if not records:
+        return "No sales records are currently available."
+
+    # Calculate totals across ALL medicine records
+    def calculate_total(field):
+
+        values = []
+
+        for record in records:
+
+            value = record.get(field)
+
+            if value is not None:
+                try:
+                    values.append(float(value))
+                except (ValueError, TypeError):
+                    continue
+
+        if not values:
+            return None
+
+        return sum(values)
+
+    units = calculate_total("total_quantity_sold")
+    revenue = calculate_total("total_revenue")
+    profit = calculate_total("estimated_gross_profit")
+    cogs = calculate_total("total_cogs")
+
+    medicine_count = len({
+        str(record.get("medicine_name"))
+        for record in records
+        if record.get("medicine_name") is not None
+    })
+
+
+       # Lowest quantity sold medicine
+    if (
+       "lowest" in q
+        or "minimum" in q
+        or "least" in q
+    ) and (
+          "quantity" in q
+           or "units" in q
+    ):
+
+        lowest = min(
+           records,
+           key=lambda record: float(
+              record.get("total_quantity_sold", 0)
+           )
+        )
+
+        return (
+          "LOWEST QUANTITY SOLD MEDICINE\n\n"
+          f"Medicine: {lowest.get('medicine_name')}\n"
+          f"Units Sold: {display_number(lowest.get('total_quantity_sold'))}"
+        )
+
+
+    # Highest quantity sold medicine
+    if (
+        "highest" in q
+        or "maximum" in q
+        or "most" in q
+    ) and (
+           "quantity" in q
+        or "units" in q
+    ):
+
+        highest = max(
+          records,
+          key=lambda record: float(
+              record.get("total_quantity_sold", 0)
+        )
+    )
+
+        return (
+          "HIGHEST QUANTITY SOLD MEDICINE\n\n"
+           f"Medicine: {highest.get('medicine_name')}\n"
+           f"Units Sold: {display_number(highest.get('total_quantity_sold'))}"
+        )
+
+    # Total units sold
+    if (
+        "unit" in q
+        or "quantity" in q
+    ) and (
+        "sold" in q
+        or "sale" in q
+    ):
+
+        if units is not None:
+            return (
+                "TOTAL PHARMACY UNITS SOLD\n\n"
+                f"Total Units Sold: {display_number(units)} units"
+            )
+
+
+        # Lowest revenue medicine
+    if (
+        "lowest" in q
+        or "minimum" in q
+        or "least" in q
+    ) and "revenue" in q:
+
+        lowest = min(
+          records,
+          key=lambda record: float(
+              record.get("total_revenue", 0)
+          )
+        )
+
+        return (
+          "LOWEST REVENUE MEDICINE\n\n"
+          f"Medicine: {lowest.get('medicine_name')}\n"
+          f"Sales Revenue: ₹{float(lowest.get('total_revenue', 0)):.2f}\n"
+          f"Units Sold: {lowest.get('total_quantity_sold')}"
+        )
+
+
+        # Highest revenue medicine
+    if (
+        "highest" in q
+        or "maximum" in q
+        or "most" in q
+    ) and "revenue" in q:
+
+        highest = max(
+        records,
+        key=lambda record: float(
+            record.get("total_revenue", 0)
+            )
+        )
+
+        return (
+          "HIGHEST REVENUE MEDICINE\n\n"
+          f"Medicine: {highest.get('medicine_name')}\n"
+          f"Sales Revenue: ₹{float(highest.get('total_revenue', 0)):.2f}\n"
+          f"Units Sold: {highest.get('total_quantity_sold')}"
+       )
+
+
+    # Complete financial summary
+    if (
+        "financial summary" in q
+        or (
+            "revenue" in q
+            and "cogs" in q
+            and "profit" in q
+            and "margin" in q
+        )
+    ):
+
+        response = "COMPLETE PHARMACY FINANCIAL SUMMARY\n\n"
+
+        if revenue is not None:
+            response += f"Total Revenue: ₹{revenue:.2f}\n"
+
+        if cogs is not None:
+            response += f"Total COGS: ₹{cogs:.2f}\n"
+
+        if profit is not None:
+            response += f"Gross Profit: ₹{profit:.2f}\n"
+
+        if revenue is not None and revenue > 0 and profit is not None:
+            margin = (profit / revenue) * 100
+            response += f"Gross Profit Margin: {margin:.2f}%"
+
+        return response
+
+
+    # Total Cost of Goods Sold (COGS)
+    if (
+        "cogs" in q
+        or "cost of goods sold" in q
+        or "cost of goods" in q
+    ):
+        if cogs is not None:
+          return (
+             "TOTAL COST OF GOODS SOLD\n\n"
+             f"Total COGS: ₹{cogs:.2f}"
+          )
+
+
+
+    # Combined revenue and gross profit question
+    if (
+        "revenue" in q
+        and ("profit" in q or "gross profit" in q)
+    ):
+
+        response = "TOTAL PHARMACY SALES SUMMARY\n\n"
+
+        if revenue is not None:
+            response += f"Total Sales Revenue: ₹{revenue:.2f}\n"
+
+        if profit is not None:
+            response += f"Estimated Gross Profit: ₹{profit:.2f}\n"
+
+        return response
+
+
+    # Total sales revenue
+    if "revenue" in q:
+
+        if revenue is not None:
+            return (
+                "TOTAL PHARMACY SALES REVENUE\n\n"
+                f"Total Sales Revenue: ₹{revenue:.2f}"
+            )
+
+    # Total gross profit
+    if "profit" in q:
+
+        if profit is not None:
+            return (
+                "TOTAL PHARMACY GROSS PROFIT\n\n"
+                f"Estimated Gross Profit: ₹{profit:.2f}"
+            )
+
+    # Overall sales summary
+    if (
+        "summary" in q
+        or "overall" in q
+        or "total sales" in q
+    ):
+
+        response = "OVERALL PHARMACY SALES SUMMARY\n\n"
+
+        if revenue is not None:
+            response += (
+                f"Total Sales Revenue: ₹{revenue:.2f}\n"
+            )
+
+        if units is not None:
+            response += (
+                f"Total Units Sold: {display_number(units)} units\n"
+            )
+
+        if profit is not None:
+            response += (
+                f"Estimated Gross Profit: ₹{profit:.2f}\n"
+            )
+
+        response += (
+            f"Total Medicines Sold: {medicine_count}"
+        )
+
+        return response
+
+
+    # Medicine-specific sales details
+    for record in records:
+
+       medicine_name = str(
+         record.get("medicine_name", "")
+       )
+
+       if normalize_text(medicine_name) in q:
+
+        return (
+            "MEDICINE-WISE SALES DETAILS\n\n"
+            f"Medicine: {medicine_name}\n"
+            f"Units Sold: {display_number(record.get('total_quantity_sold'))}\n"
+            f"Sales Revenue: ₹{float(record.get('total_revenue', 0)):.2f}\n"
+            f"Estimated Gross Profit: ₹{float(record.get('estimated_gross_profit', 0)):.2f}"
+        )
+
+    # Item-wise sales report
+    response = "PHARMACY SALES ANALYTICS\n\n"
+
+    columns = list(records[0].keys())
+
+    response += "| " + " | ".join(columns) + " |\n"
+    response += "|" + "|".join(["---"] * len(columns)) + "|\n"
+
+    for record in records:
+
+        values = [
+            str(record.get(column, ""))
+            for column in columns
+        ]
+
+        response += "| " + " | ".join(values) + " |\n"
+
+    return response
+
+
+
+# =========================================================
+# FAST PURCHASE RESPONSE
+# =========================================================
+
+def fast_purchase_response(question):
+
+    q = normalize_text(question)
+
+    try:
+
+        data = get_live_purchase_analytics()
+
+        if data is None:
+            return "Unable to retrieve live purchase data from SQL Server."
+
+        # Highest purchase amount supplier
+        if (
+            "highest purchase amount" in q
+            or "supplier has the highest" in q
+            or "highest purchasing supplier" in q
+        ):
+
+            suppliers = get_supplier_purchase_analytics()
+
+            if suppliers.empty:
+                return "No supplier purchase records found."
+
+            top_supplier = suppliers.loc[
+                suppliers["total_purchase_amount"].idxmax()
+            ]
+
+            return (
+                "HIGHEST PURCHASE AMOUNT SUPPLIER\n\n"
+                f"Supplier: {top_supplier['supplier_name']}\n"
+                f"Purchase Count: {top_supplier['total_purchase_count']}\n"
+                f"Purchase Amount: ₹{float(top_supplier['total_purchase_amount']):.2f}"
+            )
+
+        # Supplier with maximum number of purchases
+        if (
+            "maximum number of purchases" in q
+            or "maximum purchases" in q
+            or "most purchases" in q
+            or "maximum purchase count" in q
+            or "maximum number of purchase" in q
+        ):
+
+            suppliers = get_supplier_purchase_analytics()
+
+            if suppliers.empty:
+                return "No supplier purchase records found."
+
+            top_supplier = suppliers.loc[
+                suppliers["total_purchase_count"].idxmax()
+            ]
+
+            return (
+                "SUPPLIER WITH MAXIMUM PURCHASES\n\n"
+                f"Supplier: {top_supplier['supplier_name']}\n"
+                f"Purchase Count: {top_supplier['total_purchase_count']}\n"
+                f"Purchase Amount: ₹{float(top_supplier['total_purchase_amount']):.2f}"
+            )
+
+        # Total purchase count
+        if (
+            "count" in q
+            or "number of purchases" in q
+            or "how many purchases" in q
+            or "how many purchase" in q
+            or "purchases have been made" in q
+        ):
+
+            return (
+                "TOTAL PURCHASE COUNT\n\n"
+                f"Total Purchases: {data['total_purchase_count']}"
+            )
+
+        # Total units purchased
+        if (
+            "units purchased" in q
+            or "quantity purchased" in q
+        ):
+
+            return (
+                "TOTAL UNITS PURCHASED\n\n"
+                f"Total Units Purchased: {data['total_units_purchased']}"
+            )
+
+        # Total purchase expenditure
+        if (
+            "expenditure" in q
+            or "purchase amount" in q
+            or "total purchase" in q
+            or "purchase cost" in q
+        ):
+
+            return (
+                "TOTAL PHARMACY PURCHASE SUMMARY\n\n"
+                f"Total Purchase Count: {data['total_purchase_count']}\n"
+                f"Total Purchase Expenditure: ₹{data['total_purchase_expenditure']:.2f}\n"
+                f"Total Units Purchased: {data['total_units_purchased']}"
+            )
+
+        # Supplier-wise purchase analytics
+        if (
+            "supplier" in q
+            or "supplier-wise" in q
+        ):
+
+            suppliers = get_supplier_purchase_analytics()
+
+            if suppliers.empty:
+                return "No supplier purchase records found."
+
+            response = "SUPPLIER-WISE PURCHASE ANALYTICS\n\n"
+
+            for _, record in suppliers.iterrows():
+
+                response += (
+                    f"Supplier: {record['supplier_name']}\n"
+                    f"Purchase Count: {record['total_purchase_count']}\n"
+                    f"Purchase Amount: ₹{float(record['total_purchase_amount']):.2f}\n\n"
+                )
+
+            return response.strip()
+
+        # Complete purchase history
+        if (
+            "history" in q
+            or "purchase records" in q
+        ):
+
+            history = get_purchase_history()
+
+            if history.empty:
+                return "No purchase history found."
+
+            return (
+                "COMPLETE PURCHASE HISTORY\n\n"
+                + history.to_string(index=False)
+            )
+
+        # Default purchase summary
+        return (
+            "PHARMACY PURCHASE SUMMARY\n\n"
+            f"Total Purchase Count: {data['total_purchase_count']}\n"
+            f"Total Purchase Expenditure: ₹{data['total_purchase_expenditure']:.2f}\n"
+            f"Total Units Purchased: {data['total_units_purchased']}"
+        )
+
+    except Exception as e:
+
+        return f"Purchase analytics error: {str(e)}"
+
+# =========================================================
+# RAG RESPONSE
+# =========================================================
+
+def rag_response(question):
+
+    if not OLLAMA_AVAILABLE or llm is None:
+
+        return (
+            "The local AI model is currently unavailable. "
+            "Please check whether Ollama is running."
+        )
+
+    try:
+
+        documents = []
+
+        if vector_store is not None:
+
+            documents = vector_store.similarity_search(
+                question,
+                k=3
+            )
+
+        retrieved_context = "\n\n".join(
+            document.page_content
+            for document in documents
+        )
+
+        inventory = get_inventory()
+
+        inventory_context = ""
+
+        if inventory:
+
+            inventory_context = format_inventory_table(
+                inventory
+            )
+
+        sales_data = get_sales_data()
+
+        sales_context = str(sales_data)
+
+        conversation_context = get_conversation_context()
+
+        prompt = f"""
+You are PharmaPulse AI, an intelligent pharmacy
+management and inventory assistant.
+
+PROJECT KNOWLEDGE:
+{PROJECT_KNOWLEDGE}
+
+RETRIEVED KNOWLEDGE:
+{retrieved_context}
+
+LIVE INVENTORY DATA:
+{inventory_context}
+
+LIVE SALES DATA:
+{sales_context}
+
+PREVIOUS CONVERSATION:
+{conversation_context}
+
+USER QUESTION:
+{question}
+
+STRICT RULES:
+
+1. Answer only what the user asks.
+2. Do not invent inventory or sales values.
+3. For live SQL values, use the supplied live data.
+4. If information is unavailable, clearly say so.
+5. Do not claim unimplemented features are available.
+6. Mention that forecasting uses synthetic sales data
+   when the user asks about forecast reliability.
+7. Keep answers clear, concise and professional.
+8. Do not provide medical diagnosis or prescribe medicines.
+9. Do not confuse stock quantity with reorder level.
+
+Answer:
+"""
+
+        result = llm.invoke(prompt)
+
+        answer = getattr(
+            result,
+            "content",
+            str(result)
+        )
+
+        return str(answer).strip()
+
+    except Exception as e:
+
+        return (
+            "RAG assistant encountered an error: "
+            f"{str(e)}"
+        )
+
+
+
+# =========================================================
+# COMPLETE PHARMACY BUSINESS REPORT
+# =========================================================
+
+def fast_complete_business_report():
+
+    try:
+
+        # 1. LIVE INVENTORY DATA
+        inventory = get_inventory()
+
+        if not inventory:
+            return "Unable to retrieve live inventory data."
+
+        total_medicines = len(inventory)
+
+        total_stock = sum(
+            get_stock(item) for item in inventory
+        )
+
+        total_batches = sum(
+            get_batches(item) for item in inventory
+        )
+
+        available_medicines = sum(
+            1 for item in inventory
+            if get_stock(item) > get_reorder(item)
+        )
+
+        low_stock_medicines = sum(
+            1 for item in inventory
+            if 0 < get_stock(item) <= get_reorder(item)
+        )
+
+        out_of_stock_medicines = sum(
+            1 for item in inventory
+            if get_stock(item) <= 0
+        )
+
+        # 2. LIVE SALES DATA
+        sales_data = get_sales_data()
+
+        if isinstance(sales_data, pd.DataFrame):
+            sales_records = sales_data.to_dict(
+                orient="records"
+            )
+        elif isinstance(sales_data, dict):
+            sales_records = [sales_data]
+        elif isinstance(sales_data, list):
+            sales_records = sales_data
+        else:
+            return "Unable to process live sales data."
+
+        def total_sales_field(field):
+
+            total = 0.0
+
+            for record in sales_records:
+
+                value = record.get(field, 0)
+
+                if value is not None:
+                    total += float(value)
+
+            return total
+
+        total_revenue = total_sales_field(
+            "total_revenue"
+        )
+
+        total_cogs = total_sales_field(
+            "total_cogs"
+        )
+
+        gross_profit = total_sales_field(
+            "estimated_gross_profit"
+        )
+
+        total_units_sold = total_sales_field(
+            "total_quantity_sold"
+        )
+
+        gross_profit_margin = (
+            (gross_profit / total_revenue) * 100
+            if total_revenue > 0 else 0
+        )
+
+        # 3. LIVE PURCHASE DATA
+        purchase_data = get_live_purchase_analytics()
+
+        if purchase_data is None:
+            return "Unable to retrieve live purchase data."
+
+        total_purchases = purchase_data[
+            "total_purchase_count"
+        ]
+
+        purchase_expenditure = purchase_data[
+            "total_purchase_expenditure"
+        ]
+
+        total_units_purchased = purchase_data[
+            "total_units_purchased"
+        ]
+
+
+    # 4. PROFESSIONAL BUSINESS REPORT
+
+        report = (
+        "╔══════════════════════════════════════════╗\n"
+        "              PHARMAPULSE AI\n"
+        "       COMPLETE PHARMACY BUSINESS REPORT\n"
+        "╚══════════════════════════════════════════╝\n\n"
+
+        "📦 1. INVENTORY OVERVIEW\n"
+        "──────────────────────────────────────────\n"
+        f"Total Medicines        : {total_medicines:,}\n"
+        f"Active Batches         : {total_batches:,.0f}\n"
+        f"Total Stock Units      : {total_stock:,.0f}\n"
+        f"Available Medicines    : {available_medicines:,}\n"
+        f"Low Stock Medicines    : {low_stock_medicines:,}\n"
+        f"Out of Stock Medicines : {out_of_stock_medicines:,}\n\n"
+
+        "💰 2. SALES PERFORMANCE\n"
+        "──────────────────────────────────────────\n"
+        f"Total Revenue          : ₹{total_revenue:,.2f}\n"
+        f"Total Units Sold       : {total_units_sold:,.0f}\n"
+        f"Cost of Goods Sold     : ₹{total_cogs:,.2f}\n"
+        f"Gross Profit           : ₹{gross_profit:,.2f}\n"
+        f"Gross Profit Margin    : {gross_profit_margin:.2f}%\n\n"
+
+        "🛒 3. PURCHASE OVERVIEW\n"
+        "──────────────────────────────────────────\n"
+        f"Total Purchases        : {total_purchases:,}\n"
+        f"Purchase Expenditure   : ₹{purchase_expenditure:,.2f}\n"
+        f"Units Purchased        : {total_units_purchased:,}\n\n"
+
+        "📊 4. FINANCIAL SUMMARY\n"
+        "══════════════════════════════════════════\n"
+        f"Sales Revenue          : ₹{total_revenue:,.2f}\n"
+        f"Cost of Goods Sold     : ₹{total_cogs:,.2f}\n"
+        f"Gross Profit           : ₹{gross_profit:,.2f}\n"
+        f"Purchase Expenditure   : ₹{purchase_expenditure:,.2f}\n"
+        "══════════════════════════════════════════\n\n"
+
+        "Report generated using live pharmacy data.\n"
+        "PharmaPulse AI | Smart Pharmacy Intelligence"
+        )
+
+        return report
+
+
+
+    except Exception as e:
+
+        return (
+            f"Complete business report error: {str(e)}"
+        )
+
+
+# =========================================================
+# MAIN PHARMACY ASSISTANT
+# =========================================================
+
+def ask_pharmacy_assistant(question):
+
+    try:
+
+        question = str(question).strip()
+
+        if not question:
+
+            return "Please enter a question."
+
+        response = None
+
+
+
+        # Purchase questions FIRST
+
+        if is_purchase_question(question):
+
+            response = fast_purchase_response(question)
+
+            if response is not None:
+
+                save_to_memory(question, response)
+
+                return response
+
+
+
+        # Complete Pharmacy Business Report FIRST
+
+        q = normalize_text(question)
+
+        if (
+            "complete pharmacy business report" in q
+            or "complete business report" in q
+            or "overall pharmacy report" in q
+            or "complete pharmacy report" in q
+            or "complete business summary" in q
+):
+            response = fast_complete_business_report()
+            save_to_memory(question, response)
+            return response
+
+
+
+        # General Expiry Monitoring FIRST
+
+        expiry_response = fast_expiring_batches_response(question)
+
+        if expiry_response is not None:
+            save_to_memory(question, expiry_response)
+            return expiry_response
+
+
+                # Individual Medicine Batch Details FIRST
+
+        batch_response = fast_medicine_batch_response(question)
+
+        if batch_response is not None:
+
+            save_to_memory(question, batch_response)
+
+            return batch_response
+
+
+
+
+        # Inventory questions FIRST
+
+        if is_inventory_question(question):
+
+            response = fast_inventory_response(question)
+
+            if response is not None:
+
+                save_to_memory(question, response)
+
+                return response
+
+        # Sales questions SECOND
+
+        if is_sales_question(question):
+
+            response = fast_sales_response(question)
+
+            if response is not None:
+
+                save_to_memory(question, response)
+
+                return response
+
+
+        # General questions use RAG
+
+        response = rag_response(question)
+
+        if response:
+
+            save_to_memory(question, response)
+
+            return response
+
+        return (
+            "I could not generate a response. "
+            "Please try rephrasing your question."
+        )
+
+    except Exception as e:
+
+        return (
+            "Error while processing your question: "
+            f"{str(e)}"
+        )

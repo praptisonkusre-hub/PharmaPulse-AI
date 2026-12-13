@@ -1,37 +1,47 @@
-
 # Python cache
 __pycache__/
 *.py[cod]
+*$py.class
 
-# Virtual environment
+# Virtual environments
 venv/
 .venv/
 env/
 
-# Private credentials
+# Environment and secrets
 .env
 .env.*
 !.env.example
 
-# Local configuration
-*.log
+# IDE and editor files
+.vscode/
+.idea/
+.vs/
+**/.vs/
 
-# Actual pharmacy sales data
+# Chroma database and vector stores
+ai_assistant/chroma_store/
+ai_assistant/vector_store/
+
+# Generated model files
+*.pkl
+
+# Generated reports and temporary data
+*_report.csv
+local_7_day_demand_forecast.csv
 real_pharmacy_sales.csv
+sales_data.csv
 
-# Temporary files
+# OS files
 .DS_Store
 Thumbs.db
 
-# Editor settings
-.vscode/
-# Generated reports
-inventory_intelligence_report.csv
-live_inventory_report.csv
-local_7_day_demand_forecast.csv
-low_stock_alert_report.csv
-sales_analytics_report.csv
-smart_replenishment_report.csv
+# Logs
+*.log
 
-# Old Python pickle model
-xgboost_demand_model.pkl
+# Unnecessary SQL and backup files
+database/SQLQuery2.sql
+/project part 4.sql
+ai_assistant/rag_assistant_backup.py
+ai_assistant/build_vector_store.py
+ai_assistant/database_retriever.py

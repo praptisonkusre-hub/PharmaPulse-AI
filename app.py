@@ -1,13 +1,14 @@
 
 import streamlit as st
-import pyodbc
 import pandas as pd
+import pyodbc
 import plotly.express as px
-import os
+import sys
+from pathlib import Path
 
-# ---------------------------------
+# =====================================================
 # PAGE CONFIGURATION
-# ---------------------------------
+# =====================================================
 
 st.set_page_config(
     page_title="PharmaPulse AI",
@@ -16,855 +17,988 @@ st.set_page_config(
 )
 
 st.title("💊 PharmaPulse AI")
-st.subheader("Smart Pharmacy & Inventory Intelligence Platform")
+st.caption("Smart Pharmacy Management & Inventory Intelligence")
 
-st.caption("Live SQL Server Database Integration | AI Demand Forecasting")
+BASE_DIR = Path(__file__).resolve().parent
+ASSISTANT_DIR = BASE_DIR / "ai_assistant"
 
-# ---------------------------------
+# =====================================================
 # DATABASE CONNECTION
-# ---------------------------------
+# =====================================================
+
+CONNECTION_STRING = (
+    "DRIVER={ODBC Driver 18 for SQL Server};"
+    "SERVER=.\\SQLEXPRESS;"
+    "DATABASE=PharmaPulse_AI;"
+    "Trusted_Connection=yes;"
+    "Encrypt=yes;"
+    "TrustServerCertificate=yes;"
+)
+
 
 def get_connection():
+    return pyodbc.connect(CONNECTION_STRING)
 
-    connection_string = (
-        'DRIVER={ODBC Driver 18 for SQL Server};'
-        r'SERVER=.\SQLEXPRESS;'
-        'DATABASE=PharmaPulse_AI;'
-        'Trusted_Connection=yes;'
-        'Encrypt=yes;'
-        'TrustServerCertificate=yes;'
+
+def load_data(query):
+    conn = get_connection()
+    try:
+        return pd.read_sql_query(query, conn)
+    finally:
+        conn.close()
+
+
+# =====================================================
+# SQL QUERIES
+# =====================================================
+
+INVENTORY_QUERY = """
+SELECT
+    m.medicine_id,
+    m.medicine_name,
+    m.reorder_level,
+    COALESCE(SUM(b.quantity), 0) AS available_stock,
+    COALESCE(
+        SUM(b.quantity * b.purchase_price), 0
+    ) AS inventory_value
+FROM medicines m
+LEFT JOIN medicine_batches b
+    ON m.medicine_id = b.medicine_id
+GROUP BY
+    m.medicine_id,
+    m.medicine_name,
+    m.reorder_level
+ORDER BY m.medicine_name;
+"""
+
+EXPIRY_QUERY = """
+SELECT
+    m.medicine_name,
+    b.batch_number,
+    b.quantity,
+    b.expiry_date,
+    DATEDIFF(
+        DAY,
+        CAST(GETDATE() AS DATE),
+        CAST(b.expiry_date AS DATE)
+    ) AS days_to_expiry
+FROM medicine_batches b
+INNER JOIN medicines m
+    ON b.medicine_id = m.medicine_id
+WHERE b.quantity > 0
+ORDER BY b.expiry_date;
+"""
+
+SALES_QUERY = """
+SELECT
+    COUNT(*) AS total_sales,
+    COALESCE(SUM(total_amount), 0) AS total_revenue
+FROM sales;
+"""
+
+SALES_DETAILS_QUERY = """
+SELECT
+    COALESCE(SUM(si.quantity_sold), 0) AS units_sold,
+    COALESCE(
+        SUM(si.quantity_sold * si.unit_price), 0
+    ) AS item_revenue,
+    COALESCE(
+        SUM(si.quantity_sold * b.purchase_price), 0
+    ) AS cost_of_goods_sold
+FROM sale_items si
+INNER JOIN medicine_batches b
+    ON si.batch_id = b.batch_id;
+"""
+
+PURCHASE_QUERY = """
+SELECT
+    COUNT(*) AS total_purchases,
+    COALESCE(SUM(total_amount), 0) AS total_purchase_amount
+FROM purchases;
+"""
+
+PURCHASE_DETAILS_QUERY = """
+SELECT
+    COALESCE(SUM(quantity_purchased), 0)
+        AS units_purchased
+FROM purchase_items;
+"""
+
+
+# =====================================================
+# REFRESH DASHBOARD
+# =====================================================
+
+if st.sidebar.button(
+    "🔄 Refresh Dashboard",
+    use_container_width=True
+):
+    st.cache_data.clear()
+    st.rerun()
+
+
+# =====================================================
+# LOAD DATABASE DATA
+# =====================================================
+
+@st.cache_data(ttl=30)
+def get_dashboard_data():
+
+    return (
+        load_data(INVENTORY_QUERY),
+        load_data(EXPIRY_QUERY),
+        load_data(SALES_QUERY),
+        load_data(SALES_DETAILS_QUERY),
+        load_data(PURCHASE_QUERY),
+        load_data(PURCHASE_DETAILS_QUERY)
     )
 
-    return pyodbc.connect(connection_string)
-
-
-# ---------------------------------
-# FETCH DATABASE DATA
-# ---------------------------------
 
 try:
 
-    connection = get_connection()
-
-    # INVENTORY QUERY
-
-    inventory_query = """
-    SELECT
-        m.medicine_id,
-        m.medicine_name,
-        m.category,
-        m.reorder_level,
-
-        COALESCE(SUM(
-            CASE
-                WHEN b.expiry_date >= CAST(GETDATE() AS DATE)
-                THEN b.quantity
-                ELSE 0
-            END
-        ), 0) AS available_stock
-
-    FROM medicines m
-
-    LEFT JOIN medicine_batches b
-        ON m.medicine_id = b.medicine_id
-
-    GROUP BY
-        m.medicine_id,
-        m.medicine_name,
-        m.category,
-        m.reorder_level
-
-    ORDER BY m.medicine_name;
-    """
-
-    # SALES QUERY
-
-    sales_query = """
-    SELECT
-        SUM(si.quantity_sold * si.unit_price)
-            AS total_revenue,
-
-        SUM(si.quantity_sold)
-            AS total_units_sold,
-
-        SUM(
-            si.quantity_sold *
-            (si.unit_price - b.purchase_price)
-        ) AS estimated_gross_profit
-
-    FROM sale_items si
-
-    INNER JOIN medicine_batches b
-        ON si.batch_id = b.batch_id;
-    """
-
-    # EXPIRY QUERY
-
-    expiry_query = """
-    SELECT
-        m.medicine_name,
-        b.batch_number,
-        b.quantity,
-        b.expiry_date,
-
-        DATEDIFF(
-            DAY,
-            CAST(GETDATE() AS DATE),
-            b.expiry_date
-        ) AS days_to_expiry
-
-    FROM medicines m
-
-    INNER JOIN medicine_batches b
-        ON m.medicine_id = b.medicine_id
-
-    ORDER BY b.expiry_date;
-    """
-
-    # LOAD DATA
-
-    inventory = pd.read_sql_query(
-        inventory_query, connection
-    )
-
-    sales = pd.read_sql_query(
-        sales_query, connection
-    )
-
-    expiry = pd.read_sql_query(
-        expiry_query, connection
-    )
-
-    connection.close()
-
-    # ---------------------------------
-    # DATA PROCESSING
-    # ---------------------------------
-
-    revenue = sales['total_revenue'].iloc[0]
-    units = sales['total_units_sold'].iloc[0]
-    profit = sales['estimated_gross_profit'].iloc[0]
-
-    revenue = revenue if pd.notna(revenue) else 0
-    units = units if pd.notna(units) else 0
-    profit = profit if pd.notna(profit) else 0
-
-    low_stock = inventory[
-        inventory['available_stock']
-        <= inventory['reorder_level']
-    ]
-
-    # EXPIRY CLASSIFICATION
-
-    expiry['expiry_status'] = expiry[
-        'days_to_expiry'
-    ].apply(
-        lambda x: 'EXPIRED' if x < 0
-        else 'CRITICAL' if x <= 30
-        else 'WARNING' if x <= 90
-        else 'SAFE'
-    )
-
-    # ---------------------------------
-    # DASHBOARD METRICS
-    # ---------------------------------
-
-    st.divider()
-
-    col1, col2, col3, col4 = st.columns(4)
-
-    col1.metric(
-        "Total Medicines",
-        len(inventory)
-    )
-
-    col2.metric(
-        "Low Stock Alerts",
-        len(low_stock)
-    )
-
-    col3.metric(
-        "Total Revenue",
-        f"₹{revenue:,.2f}"
-    )
-
-    col4.metric(
-        "Estimated Gross Profit",
-        f"₹{profit:,.2f}"
-    )
-
-    st.divider()
-
-    # ---------------------------------
-    # INVENTORY SECTION
-    # ---------------------------------
-
-    st.header("📦 Live Medicine Inventory")
-
-    st.dataframe(
+    (
         inventory,
-        use_container_width=True
-    )
+        expiry,
+        sales,
+        sales_details,
+        purchases,
+        purchase_details
+    ) = get_dashboard_data()
 
-    # ---------------------------------
-    # LOW STOCK ALERTS
-    # ---------------------------------
+except Exception as error:
 
-    st.header("⚠️ Low Stock Alerts")
+    st.error("Database connection or query error.")
+    st.exception(error)
+    st.stop()
 
-    if low_stock.empty:
 
-        st.success(
-            "All medicines have sufficient stock!"
-        )
+# =====================================================
+# INVENTORY DATA PROCESSING
+# =====================================================
 
-    else:
+inventory["medicine_id"] = (
+    inventory["medicine_id"].astype(str).str.strip()
+)
 
-        st.warning(
-            "Some medicines need restocking!"
-        )
+inventory["available_stock"] = pd.to_numeric(
+    inventory["available_stock"],
+    errors="coerce"
+).fillna(0)
 
-        st.dataframe(
-            low_stock,
-            use_container_width=True
-        )
+inventory["reorder_level"] = pd.to_numeric(
+    inventory["reorder_level"],
+    errors="coerce"
+).fillna(0)
 
-    # ---------------------------------
-    # STOCK CHART
-    # ---------------------------------
+inventory["inventory_value"] = pd.to_numeric(
+    inventory["inventory_value"],
+    errors="coerce"
+).fillna(0)
 
-    st.header("📊 Medicine Stock Analysis")
+inventory["stock_status"] = inventory.apply(
+    lambda row:
+        "LOW STOCK"
+        if row["available_stock"] <= row["reorder_level"]
+        else "SUFFICIENT",
+    axis=1
+)
 
-    fig = px.bar(
-        inventory,
-        x="medicine_name",
-        y="available_stock",
-        color="category",
-        title="Available Stock by Medicine",
-        labels={
-            "medicine_name": "Medicine",
-            "available_stock": "Available Stock"
-        }
-    )
+inventory["target_stock"] = (
+    inventory["reorder_level"] * 2
+)
 
-    st.plotly_chart(
-        fig,
-        use_container_width=True
-    )
+inventory["suggested_reorder"] = (
+    inventory["target_stock"]
+    - inventory["available_stock"]
+).clip(lower=0)
 
-    # ---------------------------------
-    # SALES ANALYTICS
-    # ---------------------------------
 
-    st.header("💰 Sales Analytics")
+# =====================================================
+# EXPIRY PROCESSING
+# =====================================================
 
-    col1, col2 = st.columns(2)
+expiry["days_to_expiry"] = pd.to_numeric(
+    expiry["days_to_expiry"],
+    errors="coerce"
+)
 
-    col1.metric(
-        "Total Units Sold",
-        int(units)
-    )
+expiry["expiry_status"] = expiry[
+    "days_to_expiry"
+].apply(
+    lambda days:
+        "EXPIRED" if pd.notna(days) and days < 0
+        else "CRITICAL" if pd.notna(days) and days <= 30
+        else "WARNING" if pd.notna(days) and days <= 90
+        else "SAFE"
+)
 
-    col2.metric(
-        "Estimated Gross Profit",
-        f"₹{profit:,.2f}"
-    )
 
-    # ---------------------------------
-    # EXPIRY MONITORING
-    # ---------------------------------
+# =====================================================
+# FINANCIAL CALCULATIONS
+# =====================================================
 
-    st.header("⏳ Medicine Expiry Monitoring")
+total_medicines = len(inventory)
+total_batches = len(expiry)
 
-    if expiry.empty:
+total_stock = int(
+    inventory["available_stock"].sum()
+)
 
-        st.info("No medicine batches found.")
+inventory_value = inventory[
+    "inventory_value"
+].sum()
 
-    else:
+total_sales = int(
+    sales.iloc[0]["total_sales"]
+)
 
-        expiry_risk = expiry[
-            expiry['expiry_status'].isin(
-                ['EXPIRED', 'CRITICAL', 'WARNING']
-            )
+total_revenue = float(
+    sales.iloc[0]["total_revenue"]
+)
+
+total_purchases = int(
+    purchases.iloc[0]["total_purchases"]
+)
+
+purchase_amount = float(
+    purchases.iloc[0]["total_purchase_amount"]
+)
+
+units_sold = int(
+    sales_details.iloc[0]["units_sold"]
+)
+
+item_revenue = float(
+    sales_details.iloc[0]["item_revenue"]
+)
+
+cogs = float(
+    sales_details.iloc[0]["cost_of_goods_sold"]
+)
+
+units_purchased = int(
+    purchase_details.iloc[0]["units_purchased"]
+)
+
+gross_profit = item_revenue - cogs
+
+gross_margin = (
+    gross_profit / item_revenue * 100
+    if item_revenue > 0 else 0
+)
+
+low_stock = inventory[
+    inventory["stock_status"] == "LOW STOCK"
+]
+
+expired = expiry[
+    expiry["expiry_status"] == "EXPIRED"
+]
+
+critical_expiry = expiry[
+    expiry["expiry_status"] == "CRITICAL"
+]
+
+warning_expiry = expiry[
+    expiry["expiry_status"] == "WARNING"
+]
+
+
+# =====================================================
+# DASHBOARD OVERVIEW
+# =====================================================
+
+st.divider()
+st.header("📊 Dashboard Overview")
+
+c1, c2, c3, c4 = st.columns(4)
+
+c1.metric("Total Medicines", total_medicines)
+c2.metric("Total Batches", total_batches)
+c3.metric("Total Stock Units", f"{total_stock:,}")
+c4.metric("Inventory Value", f"₹{inventory_value:,.2f}")
+
+
+# =====================================================
+# SMART INVENTORY ALERTS
+# =====================================================
+
+st.divider()
+st.header("🚨 Smart Inventory Alerts")
+
+a1, a2, a3, a4 = st.columns(4)
+
+a1.metric("Low Stock Medicines", len(low_stock))
+a2.metric("Expired Batches", len(expired))
+a3.metric("Expiring Within 30 Days", len(critical_expiry))
+a4.metric("Expiring Within 31–90 Days", len(warning_expiry))
+
+if not expired.empty:
+    st.error("Expired medicine batches detected.")
+
+if not critical_expiry.empty:
+    st.warning("Some batches are expiring within 30 days.")
+
+if not low_stock.empty:
+    st.warning("Some medicines require stock replenishment.")
+
+if (
+    expired.empty
+    and critical_expiry.empty
+    and low_stock.empty
+):
+    st.success("No critical inventory alerts currently.")
+
+
+# =====================================================
+# INVENTORY MANAGEMENT
+# =====================================================
+
+st.divider()
+st.header("📦 Inventory Management")
+
+st.dataframe(
+    inventory[
+        [
+            "medicine_id",
+            "medicine_name",
+            "available_stock",
+            "reorder_level",
+            "stock_status",
+            "inventory_value"
         ]
+    ],
+    use_container_width=True,
+    hide_index=True
+)
 
-        col1, col2, col3 = st.columns(3)
 
-        col1.metric(
-            "Expired Batches",
-            len(expiry[expiry['expiry_status'] == 'EXPIRED'])
-        )
+# =====================================================
+# SMART REORDER SUGGESTIONS
+# =====================================================
 
-        col2.metric(
-            "Critical Batches",
-            len(expiry[expiry['expiry_status'] == 'CRITICAL'])
-        )
+st.divider()
+st.header("🧠 Smart Reorder Suggestions")
 
-        col3.metric(
-            "Warning Batches",
-            len(expiry[expiry['expiry_status'] == 'WARNING'])
-        )
+reorder_data = inventory[
+    inventory["suggested_reorder"] > 0
+].copy()
 
-        st.subheader("Batch-wise Expiry Report")
+if not reorder_data.empty:
 
-        st.dataframe(
-            expiry,
-            use_container_width=True
-        )
-
-        if not expiry_risk.empty:
-
-            st.warning(
-                "Expiry risk detected! Review the affected batches."
-            )
-
-            st.subheader("Medicines Requiring Attention")
-
-            st.dataframe(
-                expiry_risk,
-                use_container_width=True
-            )
-
-        else:
-
-            st.success(
-                "No expiry risk detected!"
-            )
-
-    # ---------------------------------
-    # AI DEMAND FORECASTING
-    # ---------------------------------
-
-    st.divider()
-
-    st.header("🤖 AI-Based Medicine Demand Forecasting")
-
-    forecast_path = "local_7_day_demand_forecast.csv"
-
-    if os.path.exists(forecast_path):
-
-        forecast = pd.read_csv(forecast_path)
-
-        forecast['date'] = pd.to_datetime(
-            forecast['date']
-        )
-
-        forecast['predicted_demand'] = pd.to_numeric(
-            forecast['predicted_demand'],
-            errors='coerce'
-        )
-
-        forecast = forecast.dropna(
-            subset=['medicine_id', 'date', 'predicted_demand']
-        )
-
-        if not forecast.empty:
-
-            # MERGE MEDICINE NAMES
-
-            medicine_lookup = inventory[
-                ['medicine_id', 'medicine_name']
-            ].drop_duplicates()
-
-            forecast = forecast.merge(
-                medicine_lookup,
-                on='medicine_id',
-                how='left'
-            )
-
-            forecast['medicine_name'] = forecast[
-                'medicine_name'
-            ].fillna(forecast['medicine_id'])
-
-            # FORECAST METRICS
-
-            total_demand = forecast[
-                'predicted_demand'
-            ].sum()
-
-            medicine_count = forecast[
-                'medicine_id'
-            ].nunique()
-
-            date_count = forecast[
-                'date'
-            ].nunique()
-
-            col1, col2, col3 = st.columns(3)
-
-            col1.metric(
-                "Total Predicted Demand",
-                f"{total_demand:,.0f} units"
-            )
-
-            col2.metric(
-                "Medicines Forecasted",
-                medicine_count
-            )
-
-            col3.metric(
-                "Forecast Duration",
-                f"{date_count} Days"
-            )
-
-            st.caption(
-                "Forecast generated using the trained XGBoost model. "
-                "Current forecast is based on synthetic historical demo data."
-            )
-
-            # MEDICINE FILTER
-
-            st.subheader("📈 Medicine-wise Demand Prediction")
-
-            medicine_options = sorted(
-                forecast['medicine_name'].unique().tolist()
-            )
-
-            selected_medicine = st.selectbox(
-                "Select Medicine",
-                medicine_options
-            )
-
-            filtered_forecast = forecast[
-                forecast['medicine_name'] == selected_medicine
-            ].sort_values('date')
-
-            # FORECAST CHART
-
-            forecast_fig = px.line(
-                filtered_forecast,
-                x='date',
-                y='predicted_demand',
-                markers=True,
-                title=f"7-Day Demand Forecast - {selected_medicine}",
-                labels={
-                    'date': 'Forecast Date',
-                    'predicted_demand': 'Predicted Demand (Units)'
-                }
-            )
-
-            forecast_fig.update_layout(
-                xaxis_title="Date",
-                yaxis_title="Predicted Units"
-            )
-
-            st.plotly_chart(
-                forecast_fig,
-                use_container_width=True
-            )
-
-            # FORECAST TABLE
-
-            st.subheader("📋 Detailed Demand Forecast")
-
-            st.dataframe(
-                filtered_forecast[
-                    ['date', 'medicine_id', 'medicine_name',
-                     'predicted_demand']
-                ],
-                use_container_width=True
-            )
-
-            # DOWNLOAD REPORT
-
-            csv_data = forecast.to_csv(
-                index=False
-            ).encode('utf-8')
-
-            st.download_button(
-                label="⬇️ Download Complete Forecast Report",
-                data=csv_data,
-                file_name="PharmaPulse_AI_Demand_Forecast.csv",
-                mime="text/csv"
-            )
-
-        else:
-
-            st.warning(
-                "Forecast file is empty or contains invalid data."
-            )
-
-    else:
-
-        st.warning(
-            "Demand forecast file not found. "
-            "Please run demand_forecast.py first."
-        )
-
-    # ---------------------------------
-    # FOOTER
-    # ---------------------------------
-
-    st.divider()
-
-    st.caption(
-        "PharmaPulse AI | Smart Pharmacy Intelligence | "
-        "Powered by Python, SQL Server, XGBoost & Streamlit"
-    )
-
-except Exception as e:
-
-    st.error(
-        f"Database Connection or Query Error: {e}"
+    reorder_data["suggested_reorder"] = (
+        reorder_data["suggested_reorder"].astype(int)
     )
 
     st.info(
-        "Please verify SQL Server connection "
-        "and database table structure."
+        "Target stock is calculated as twice the configured "
+        "reorder level. Suggested quantities are rule-based."
     )
-
-# ==========================================
-# SMART REPLENISHMENT SECTION
-# ==========================================
-
-st.header("Smart Stock Replenishment")
-
-st.caption(
-    "Recommendations use live SQL inventory "
-    "and the current demo forecast based on synthetic data."
-)
-
-import os
-
-replenishment_file = "smart_replenishment_report.csv"
-
-if os.path.exists(replenishment_file):
-
-    replenishment_df = pd.read_csv(replenishment_file)
-
-    total_medicines = len(replenishment_df)
-
-    reorder_df = replenishment_df[
-        replenishment_df["suggested_reorder_quantity"] > 0
-    ]
-
-    total_reorder = int(
-        replenishment_df["suggested_reorder_quantity"].sum()
-    )
-
-    col1, col2, col3 = st.columns(3)
-
-    col1.metric("Total Medicines", total_medicines)
-    col2.metric("Medicines to Reorder", len(reorder_df))
-    col3.metric("Total Suggested Reorder", total_reorder)
-
-    st.subheader("Replenishment Recommendations")
-
-    priority_filter = st.selectbox(
-        "Filter by Priority",
-        ["ALL", "URGENT", "HIGH", "MEDIUM", "NORMAL"]
-    )
-
-    if priority_filter != "ALL":
-        display_df = replenishment_df[
-            replenishment_df["priority"] == priority_filter
-        ]
-    else:
-        display_df = replenishment_df
 
     st.dataframe(
-        display_df,
-        use_container_width=True,
-        hide_index=True
-    )
-
-    st.subheader("Medicines Requiring Reorder")
-
-    st.dataframe(
-        reorder_df,
-        use_container_width=True,
-        hide_index=True
-    )
-
-    csv_data = replenishment_df.to_csv(index=False).encode("utf-8")
-
-    st.download_button(
-        label="Download Replenishment Report",
-        data=csv_data,
-        file_name="smart_replenishment_report.csv",
-        mime="text/csv"
-    )
-
-else:
-    st.warning(
-        "Replenishment report not found. "
-        "Please run smart_replenishment.py first."
-    )
-
-# ==========================================
-# INVENTORY INTELLIGENCE
-# ==========================================
-
-import os
-
-st.header("Inventory Intelligence")
-
-st.caption(
-    "Live SQL inventory analysis: stock levels and "
-    "medicine movement classification."
-)
-
-intelligence_file = "inventory_intelligence_report.csv"
-
-if os.path.exists(intelligence_file):
-
-    intelligence_df = pd.read_csv(intelligence_file)
-
-    # SUMMARY METRICS
-    fast_count = (
-        intelligence_df["movement_status"] == "FAST MOVING"
-    ).sum()
-
-    slow_count = (
-        intelligence_df["movement_status"] == "SLOW MOVING"
-    ).sum()
-
-    insufficient_count = (
-        intelligence_df["movement_status"] == "INSUFFICIENT DATA"
-    ).sum()
-
-    overstock_count = (
-        intelligence_df["stock_status"] == "OVERSTOCKED"
-    ).sum()
-
-    low_stock_count = (
-        intelligence_df["stock_status"] == "LOW STOCK"
-    ).sum()
-
-    out_stock_count = (
-        intelligence_df["stock_status"] == "OUT OF STOCK"
-    ).sum()
-
-    col1, col2, col3 = st.columns(3)
-
-    col1.metric("Fast Moving", int(fast_count))
-    col2.metric("Slow Moving", int(slow_count))
-    col3.metric("Insufficient Sales Data", int(insufficient_count))
-
-    col4, col5, col6 = st.columns(3)
-
-    col4.metric("Overstocked", int(overstock_count))
-    col5.metric("Low Stock", int(low_stock_count))
-    col6.metric("Out of Stock", int(out_stock_count))
-
-    # DATA LIMITATION
-    if insufficient_count > 0:
-        st.info(
-            "Movement analysis needs more actual sales history. "
-            "Medicines with fewer than 14 distinct sales days "
-            "are marked INSUFFICIENT DATA."
-        )
-
-    # FILTERS
-    st.subheader("Filter Inventory Intelligence")
-
-    movement_options = ["ALL"] + sorted(
-        intelligence_df["movement_status"].dropna().unique().tolist()
-    )
-
-    stock_options = ["ALL"] + sorted(
-        intelligence_df["stock_status"].dropna().unique().tolist()
-    )
-
-    filter_col1, filter_col2 = st.columns(2)
-
-    with filter_col1:
-        movement_filter = st.selectbox(
-            "Movement Status",
-            movement_options,
-            key="intelligence_movement_filter"
-        )
-
-    with filter_col2:
-        stock_filter = st.selectbox(
-            "Stock Status",
-            stock_options,
-            key="intelligence_stock_filter"
-        )
-
-    display_df = intelligence_df.copy()
-
-    if movement_filter != "ALL":
-        display_df = display_df[
-            display_df["movement_status"] == movement_filter
-        ]
-
-    if stock_filter != "ALL":
-        display_df = display_df[
-            display_df["stock_status"] == stock_filter
-        ]
-
-    st.subheader("Inventory Intelligence Report")
-
-    st.dataframe(
-        display_df,
-        use_container_width=True,
-        hide_index=True
-    )
-
-    # DOWNLOAD REPORT
-    csv_report = intelligence_df.to_csv(
-        index=False
-    ).encode("utf-8")
-
-    st.download_button(
-        label="Download Inventory Intelligence Report",
-        data=csv_report,
-        file_name="inventory_intelligence_report.csv",
-        mime="text/csv",
-        key="download_inventory_intelligence"
-    )
-
-else:
-    st.warning(
-        "Inventory Intelligence report not found. "
-        "Run inventory_intelligence.py first."
-    )
-
-# ==========================================
-# STEP 37 - SMART PHARMACY INSIGHTS
-# ==========================================
-
-st.header("Smart Pharmacy Insights")
-
-st.caption(
-    "Actionable recommendations using inventory "
-    "intelligence and demand forecasting reports."
-)
-
-replenishment_path = "smart_replenishment_report.csv"
-intelligence_path = "inventory_intelligence_report.csv"
-
-if (
-    os.path.exists(replenishment_path)
-    and os.path.exists(intelligence_path)
-):
-
-    replenishment_data = pd.read_csv(replenishment_path)
-    intelligence_data = pd.read_csv(intelligence_path)
-
-    insights_df = replenishment_data.merge(
-        intelligence_data[
-            ["medicine_id", "movement_status", "stock_status"]
+        reorder_data[
+            [
+                "medicine_name",
+                "available_stock",
+                "reorder_level",
+                "target_stock",
+                "suggested_reorder"
+            ]
         ],
-        on="medicine_id",
-        how="left"
-    )
-
-    st.subheader("Recommended Actions")
-
-    # REORDER INSIGHTS
-    urgent_items = insights_df[
-        insights_df["priority"] == "URGENT"
-    ]
-
-    high_items = insights_df[
-        insights_df["priority"] == "HIGH"
-    ]
-
-    overstock_items = insights_df[
-        insights_df["stock_status"] == "OVERSTOCKED"
-    ]
-
-    low_stock_items = insights_df[
-        insights_df["stock_status"] == "LOW STOCK"
-    ]
-
-    if len(urgent_items) > 0:
-        for _, item in urgent_items.iterrows():
-            st.error(
-                f"URGENT: {item['medicine_name']} "
-                "is out of stock. Immediate review required."
-            )
-
-    if len(high_items) > 0:
-        for _, item in high_items.iterrows():
-            st.warning(
-                f"HIGH PRIORITY: {item['medicine_name']} "
-                f"has a suggested reorder quantity of "
-                f"{int(item['suggested_reorder_quantity'])}."
-            )
-
-    if len(overstock_items) > 0:
-        for _, item in overstock_items.iterrows():
-            st.info(
-                f"OVERSTOCK: {item['medicine_name']} "
-                "has stock significantly above its reorder level. "
-                "Review future purchasing."
-            )
-
-    if len(low_stock_items) > 0:
-        for _, item in low_stock_items.iterrows():
-            st.warning(
-                f"LOW STOCK: {item['medicine_name']} "
-                "needs inventory monitoring."
-            )
-
-    insufficient_items = insights_df[
-        insights_df["movement_status"] == "INSUFFICIENT DATA"
-    ]
-
-    if len(insufficient_items) > 0:
-        st.info(
-            f"{len(insufficient_items)} medicines need more "
-            "actual sales history for reliable movement analysis."
-        )
-
-    st.subheader("Combined Pharmacy Insights")
-
-    st.dataframe(
-        insights_df,
         use_container_width=True,
         hide_index=True
     )
 
 else:
-    st.warning(
-        "Required reports are missing. "
-        "Run smart_replenishment.py and "
-        "inventory_intelligence.py first."
-    )
+    st.success("No reorder suggestions currently.")
 
-# ==========================================
-# STEP 38 - ONE CLICK REPORT REFRESH
-# ==========================================
 
-import subprocess
-import sys
+# =====================================================
+# INVENTORY CHART
+# =====================================================
 
-st.header("Dashboard Data Management")
+st.divider()
+st.header("📈 Medicine-wise Stock Analysis")
 
-st.caption(
-    "Refresh inventory intelligence and smart "
-    "replenishment reports directly from the dashboard."
+stock_fig = px.bar(
+    inventory,
+    x="medicine_name",
+    y="available_stock",
+    color="stock_status",
+    title="Available Stock by Medicine",
+    labels={
+        "medicine_name": "Medicine",
+        "available_stock": "Available Stock",
+        "stock_status": "Stock Status"
+    }
 )
 
-if st.button("Refresh Inventory & Analytics Reports"):
+st.plotly_chart(
+    stock_fig,
+    use_container_width=True
+)
 
-    with st.spinner("Refreshing pharmacy reports..."):
 
-        scripts = [
-            "smart_replenishment.py",
-            "inventory_intelligence.py"
-        ]
+# =====================================================
+# SALES ANALYTICS
+# =====================================================
 
-        refresh_success = True
+st.divider()
+st.header("💰 Sales Analytics")
 
-        for script in scripts:
+s1, s2, s3 = st.columns(3)
 
-            result = subprocess.run(
-                [sys.executable, script],
-                capture_output=True,
-                text=True,
-                cwd=os.path.dirname(os.path.abspath(__file__))
+s1.metric("Total Sales", total_sales)
+s2.metric("Total Revenue", f"₹{total_revenue:,.2f}")
+s3.metric("Units Sold", f"{units_sold:,}")
+
+
+# =====================================================
+# PURCHASE ANALYTICS
+# =====================================================
+
+st.divider()
+st.header("🛒 Purchase Analytics")
+
+p1, p2, p3 = st.columns(3)
+
+p1.metric("Total Purchases", total_purchases)
+p2.metric("Purchase Expenditure", f"₹{purchase_amount:,.2f}")
+p3.metric("Units Purchased", f"{units_purchased:,}")
+
+
+# =====================================================
+# GROSS PROFIT ANALYSIS
+# =====================================================
+
+st.divider()
+st.header("📊 Gross Profit Analysis")
+
+g1, g2, g3 = st.columns(3)
+
+g1.metric("Sales Revenue", f"₹{item_revenue:,.2f}")
+g2.metric("Cost of Goods Sold", f"₹{cogs:,.2f}")
+g3.metric("Gross Profit", f"₹{gross_profit:,.2f}")
+
+st.metric(
+    "Gross Profit Margin",
+    f"{gross_margin:.2f}%"
+)
+
+st.caption(
+    "Gross profit = Sales revenue − Cost of goods sold. "
+    "This is not net profit; operating expenses and taxes are excluded."
+)
+
+
+# =====================================================
+# EXPIRY MONITORING
+# =====================================================
+
+st.divider()
+st.header("📅 Medicine Expiry Monitoring")
+
+if not expiry.empty:
+
+    st.dataframe(
+        expiry[
+            [
+                "medicine_name",
+                "batch_number",
+                "quantity",
+                "expiry_date",
+                "days_to_expiry",
+                "expiry_status"
+            ]
+        ],
+        use_container_width=True,
+        hide_index=True
+    )
+
+else:
+    st.info("No medicine batches available.")
+
+
+# =====================================================
+# AI DEMAND FORECASTING
+# =====================================================
+
+st.divider()
+st.header("🤖 AI-Based Medicine Demand Forecasting")
+
+forecast_path = (
+    BASE_DIR / "local_7_day_demand_forecast.csv"
+)
+
+if forecast_path.exists():
+
+    try:
+
+        forecast = pd.read_csv(forecast_path)
+
+        required_columns = {
+            "medicine_id",
+            "date",
+            "predicted_demand"
+        }
+
+        missing_columns = (
+            required_columns - set(forecast.columns)
+        )
+
+        if missing_columns:
+
+            st.error(
+                "Forecast CSV is missing columns: "
+                + ", ".join(sorted(missing_columns))
             )
 
-            if result.returncode != 0:
-                refresh_success = False
-                st.error(f"Error while running {script}")
-                st.code(result.stderr)
-                break
+        else:
 
-        if refresh_success:
-            st.success("All reports refreshed successfully!")
-            st.rerun()
+            forecast["medicine_id"] = (
+                forecast["medicine_id"]
+                .astype(str)
+                .str.strip()
+            )
+
+            forecast["date"] = pd.to_datetime(
+                forecast["date"],
+                errors="coerce"
+            )
+
+            forecast["predicted_demand"] = pd.to_numeric(
+                forecast["predicted_demand"],
+                errors="coerce"
+            )
+
+            forecast = forecast.dropna(
+                subset=[
+                    "medicine_id",
+                    "date",
+                    "predicted_demand"
+                ]
+            )
+
+            if (forecast["predicted_demand"] < 0).any():
+                st.warning(
+                    "Negative predictions detected. "
+                    "They will be treated as zero for stock planning."
+                )
+
+            forecast["predicted_demand"] = (
+                forecast["predicted_demand"].clip(lower=0)
+            )
+
+            if forecast.empty:
+
+                st.warning(
+                    "Forecast file is empty or contains invalid data."
+                )
+
+            else:
+
+                medicine_lookup = inventory[
+                    ["medicine_id", "medicine_name", "available_stock"]
+                ].drop_duplicates()
+
+                forecast = forecast.merge(
+                    medicine_lookup[
+                        ["medicine_id", "medicine_name"]
+                    ],
+                    on="medicine_id",
+                    how="left"
+                )
+
+                forecast["medicine_name"] = (
+                    forecast["medicine_name"]
+                    .fillna(forecast["medicine_id"])
+                )
+
+                # FORECAST SUMMARY
+
+                total_demand = forecast[
+                    "predicted_demand"
+                ].sum()
+
+                medicine_count = forecast[
+                    "medicine_id"
+                ].nunique()
+
+                date_count = forecast[
+                    "date"
+                ].nunique()
+
+                f1, f2, f3 = st.columns(3)
+
+                f1.metric(
+                    "Total Predicted Demand",
+                    f"{total_demand:,.0f} units"
+                )
+
+                f2.metric(
+                    "Medicines Forecasted",
+                    medicine_count
+                )
+
+                f3.metric(
+                    "Forecast Duration",
+                    f"{date_count} Days"
+                )
+
+                st.caption(
+                    "Forecast generated from the existing forecast CSV. "
+                    "Forecast quality depends on the historical data and "
+                    "model used to create it."
+                )
+
+                # MEDICINE-WISE FORECAST
+
+                st.subheader(
+                    "📈 Medicine-wise Demand Prediction"
+                )
+
+                medicine_options = sorted(
+                    forecast["medicine_name"].unique().tolist()
+                )
+
+                selected_medicine = st.selectbox(
+                    "Select Medicine",
+                    medicine_options,
+                    key="forecast_medicine"
+                )
+
+
+                filtered_forecast = forecast[
+                    forecast["medicine_name"] == selected_medicine
+                ].sort_values("date").copy()
+
+                filtered_forecast["forecast_date_label"] = (
+                    filtered_forecast["date"].dt.strftime("%d %b %Y")
+                )
+
+                forecast_fig = px.line(
+                    filtered_forecast,
+                    x="forecast_date_label",
+                    y="predicted_demand",
+                    markers=True,
+                    title=f"7-Day Demand Forecast - {selected_medicine}",
+                    labels={
+                            "forecast_date_label": "Forecast Date",
+                            "predicted_demand": "Predicted Demand (Units)"
+                    }
+                )
+
+                forecast_fig.update_layout(
+                    xaxis=dict(
+                       type="category",
+                       title="Forecast Date"
+                    )
+                )
+
+                st.plotly_chart(
+                    forecast_fig,
+                    use_container_width=True
+         )
+
+                # DETAILED FORECAST TABLE
+
+                st.subheader(
+                    "📋 Detailed Demand Forecast"
+                )
+
+                st.dataframe(
+                    filtered_forecast[
+                        [
+                            "date",
+                            "medicine_id",
+                            "medicine_name",
+                            "predicted_demand"
+                        ]
+                    ],
+                    use_container_width=True,
+                    hide_index=True
+                )
+
+                # STOCK SHORTAGE PREDICTION
+
+                st.divider()
+
+                st.subheader(
+                    "⚠️ Forecast-Based Stock Shortage Analysis"
+                )
+
+                demand_summary = (
+                    forecast.groupby(
+                        ["medicine_id", "medicine_name"],
+                        as_index=False
+                    )["predicted_demand"]
+                    .sum()
+                )
+
+                demand_summary = demand_summary.merge(
+                    inventory[
+                        [
+                            "medicine_id",
+                            "available_stock",
+                            "reorder_level"
+                        ]
+                    ],
+                    on="medicine_id",
+                    how="left"
+                )
+
+                demand_summary["available_stock"] = (
+                    demand_summary["available_stock"].fillna(0)
+                )
+
+                demand_summary["predicted_demand"] = (
+                    demand_summary["predicted_demand"].round(2)
+                )
+
+                demand_summary["expected_remaining_stock"] = (
+                    demand_summary["available_stock"]
+                    - demand_summary["predicted_demand"]
+                )
+
+                demand_summary["additional_stock_needed"] = (
+                    demand_summary["predicted_demand"]
+                    - demand_summary["available_stock"]
+                ).clip(lower=0).apply(
+                    lambda value: int(value) if value == int(value)
+                    else int(value) + 1
+                )
+
+                demand_summary["forecast_status"] = (
+                    demand_summary["expected_remaining_stock"].apply(
+                        lambda value:
+                            "SHORTAGE" if value < 0
+                            else "LOW AFTER DEMAND" if value <= 0
+                            else "SUFFICIENT"
+                    )
+                )
+
+                st.dataframe(
+                    demand_summary[
+                        [
+                            "medicine_name",
+                            "available_stock",
+                            "predicted_demand",
+                            "expected_remaining_stock",
+                            "additional_stock_needed",
+                            "forecast_status"
+                        ]
+                    ],
+                    use_container_width=True,
+                    hide_index=True
+                )
+
+                shortage_data = demand_summary[
+                    demand_summary["forecast_status"] == "SHORTAGE"
+                ]
+
+                if not shortage_data.empty:
+
+                    st.error(
+                        f"{len(shortage_data)} medicines may face "
+                        "a stock shortage during the forecast period."
+                    )
+
+                else:
+
+                    st.success(
+                        "No forecast-based stock shortage detected."
+                    )
+
+                # DOWNLOAD FORECAST REPORT
+
+                st.subheader(
+                    "⬇️ Download Forecast Report"
+                )
+
+                csv_data = forecast.to_csv(
+                    index=False
+                ).encode("utf-8")
+
+                st.download_button(
+                    label="Download Complete Forecast Report",
+                    data=csv_data,
+                    file_name="PharmaPulse_AI_Demand_Forecast.csv",
+                    mime="text/csv"
+                )
+
+    except Exception as error:
+
+        st.error(
+            f"Forecast processing error: {error}"
+        )
+
+else:
+
+    st.warning(
+        "Demand forecast file not found. "
+        "Please run the existing demand forecasting process first."
+    )
+
+
+# =====================================================
+# PHARMAPULSE AI CHATBOT
+# =====================================================
+
+st.divider()
+st.header("🤖 PharmaPulse AI Assistant")
+
+st.caption(
+    "Ask questions about live inventory, sales, medicine "
+    "availability, expiry, and PharmaPulse AI project knowledge."
+)
+
+
+@st.cache_resource(show_spinner=False)
+def load_pharmacy_assistant():
+
+    if not ASSISTANT_DIR.exists():
+        raise FileNotFoundError(
+            f"AI assistant folder not found: {ASSISTANT_DIR}"
+        )
+
+    assistant_path = str(ASSISTANT_DIR)
+
+    if assistant_path not in sys.path:
+        sys.path.insert(0, assistant_path)
+
+    import rag_assistant
+
+    return rag_assistant
+
+
+# CHAT HISTORY
+
+if "pharma_chat_messages" not in st.session_state:
+
+    st.session_state.pharma_chat_messages = [
+        {
+            "role": "assistant",
+            "content": (
+                "Hello! I am PharmaPulse AI Assistant. 💊\n\n"
+                "You can ask me about medicine stock, low-stock "
+                "alerts, sales analytics, expiry information, "
+                "and project features."
+            )
+        }
+    ]
+
+
+# CHAT HEADER AND CLEAR BUTTON
+
+chat_col1, chat_col2 = st.columns([5, 1])
+
+with chat_col1:
+    st.caption("Powered by Qwen2.5 • Chroma RAG • Live SQL")
+
+with chat_col2:
+
+    if st.button(
+        "🗑️ Clear Chat",
+        use_container_width=True
+    ):
+
+        st.session_state.pharma_chat_messages = [
+            {
+                "role": "assistant",
+                "content": "Chat cleared! How can I help you?"
+            }
+        ]
+
+        try:
+            assistant_module = load_pharmacy_assistant()
+            assistant_module.conversation_history.clear()
+            assistant_module.last_medicine_id = None
+
+        except Exception:
+            pass
+
+        st.rerun()
+
+
+# DISPLAY CHAT HISTORY
+
+for chat_message in st.session_state.pharma_chat_messages:
+
+    with st.chat_message(chat_message["role"]):
+        st.markdown(chat_message["content"])
+
+
+# USER INPUT
+
+user_question = st.chat_input(
+    "Ask PharmaPulse AI anything..."
+)
+
+if user_question and user_question.strip():
+
+    question = user_question.strip()
+
+    st.session_state.pharma_chat_messages.append(
+        {
+            "role": "user",
+            "content": question
+        }
+    )
+
+    with st.chat_message("user"):
+        st.markdown(question)
+
+    with st.chat_message("assistant"):
+
+        try:
+
+            with st.spinner(
+                "PharmaPulse AI is analyzing your question..."
+            ):
+
+                assistant_module = load_pharmacy_assistant()
+
+                answer = assistant_module.ask_pharmacy_assistant(
+                    question
+                )
+
+            st.markdown(answer)
+
+            st.session_state.pharma_chat_messages.append(
+                {
+                    "role": "assistant",
+                    "content": str(answer)
+                }
+            )
+
+        except Exception as chatbot_error:
+
+            error_message = (
+                f"Chatbot could not process your question: "
+                f"{chatbot_error}"
+            )
+
+            st.error(error_message)
+
+            st.session_state.pharma_chat_messages.append(
+                {
+                    "role": "assistant",
+                    "content": error_message
+                }
+            )
+
+
+# =====================================================
+# FOOTER
+# =====================================================
+
+st.divider()
+
+st.caption(
+    "PharmaPulse AI | Smart Pharmacy Management System"
+)
+
+st.caption(
+    "SQL Server • Streamlit • Inventory Intelligence "
+    "• Sales Analytics • AI Demand Forecasting"
+)
