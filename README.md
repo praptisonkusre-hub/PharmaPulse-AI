@@ -53,13 +53,13 @@ The following screenshots showcase the PharmaPulse AI dashboard and its key feat
 | Database | Microsoft SQL Server |
 | Database Management | SQL Server Management Studio 22 |
 | Data Processing | Pandas, NumPy |
-| Machine Learning | XGBoost, Scikit-learn |
+| Machine Learning | XGBoost |
 | Dashboard | Streamlit |
 | Data Visualization | Plotly |
 | Database Connectivity | PyODBC |
 | Local LLM | Ollama |
-| LLM Integration | LangChain |
-| RAG Framework | LangChain, ChromaDB |
+| LLM Integration | LangChain Core, LangChain Ollama |
+| RAG Framework | LangChain Chroma, ChromaDB |
 | Embedding Model | nomic-embed-text |
 
 ---
@@ -77,7 +77,7 @@ The following screenshots showcase the PharmaPulse AI dashboard and its key feat
 9. Inventory Intelligence
 10. RAG-Based AI Pharmacy Assistant
 11. Interactive Streamlit Dashboard
-12. Automated Report Refresh
+12. Dashboard Data Refresh and Caching
 
 ---
 
@@ -91,7 +91,7 @@ The following screenshots showcase the PharmaPulse AI dashboard and its key feat
 
 **Intelligence Layer:** Replenishment recommendations and inventory classifications are generated.
 
-**AI Assistant Layer:** Ollama, LangChain, and ChromaDB support retrieval-augmented pharmacy question answering.
+**AI Assistant Layer:** Ollama, LangChain Core, LangChain Ollama, LangChain Chroma, and ChromaDB support retrieval-augmented pharmacy question answering.
 
 **Presentation Layer:** Streamlit and Plotly display interactive dashboard insights.
 

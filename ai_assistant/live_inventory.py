@@ -206,6 +206,114 @@ def get_expiring_batches(days=90):
         connection.close()
 
 
+def get_expired_batches():
+
+    connection = get_connection()
+
+    try:
+        cursor = connection.cursor()
+
+        query = """
+        SELECT
+            m.medicine_id,
+            m.medicine_name,
+            mb.batch_number,
+            mb.quantity,
+            mb.expiry_date,
+            mb.purchase_price,
+            mb.selling_price,
+            DATEDIFF(
+                DAY,
+                CAST(mb.expiry_date AS DATE),
+                CAST(GETDATE() AS DATE)
+            ) AS days_expired
+        FROM dbo.medicine_batches mb
+        INNER JOIN dbo.medicines m
+            ON mb.medicine_id = m.medicine_id
+        WHERE mb.quantity > 0
+            AND CAST(mb.expiry_date AS DATE) < CAST(GETDATE() AS DATE)
+        ORDER BY mb.expiry_date ASC;
+        """
+
+        cursor.execute(query)
+
+        batches = []
+
+        for row in cursor.fetchall():
+
+            batches.append({
+                "medicine_id": row.medicine_id,
+                "medicine_name": row.medicine_name,
+                "batch_number": row.batch_number,
+                "quantity": row.quantity,
+                "expiry_date": row.expiry_date,
+                "purchase_price": row.purchase_price,
+                "selling_price": row.selling_price,
+                "days_expired": row.days_expired
+            })
+
+        cursor.close()
+
+        return batches
+
+    finally:
+        connection.close()
+
+
+def get_non_expired_batches():
+
+    connection = get_connection()
+
+    try:
+        cursor = connection.cursor()
+
+        query = """
+        SELECT
+            m.medicine_id,
+            m.medicine_name,
+            mb.batch_number,
+            mb.quantity,
+            mb.expiry_date,
+            mb.purchase_price,
+            mb.selling_price,
+            DATEDIFF(
+                DAY,
+                CAST(GETDATE() AS DATE),
+                CAST(mb.expiry_date AS DATE)
+            ) AS days_remaining
+        FROM dbo.medicine_batches mb
+        INNER JOIN dbo.medicines m
+            ON mb.medicine_id = m.medicine_id
+        WHERE mb.quantity > 0
+            AND CAST(mb.expiry_date AS DATE) >= CAST(GETDATE() AS DATE)
+        ORDER BY mb.expiry_date ASC;
+        """
+
+        cursor.execute(query)
+
+        batches = []
+
+        for row in cursor.fetchall():
+
+            batches.append({
+                "medicine_id": row.medicine_id,
+                "medicine_name": row.medicine_name,
+                "batch_number": row.batch_number,
+                "quantity": row.quantity,
+                "expiry_date": row.expiry_date,
+                "purchase_price": row.purchase_price,
+                "selling_price": row.selling_price,
+                "days_remaining": row.days_remaining
+            })
+
+        cursor.close()
+
+        return batches
+
+    finally:
+        connection.close()
+
+
 if __name__ == "__main__":
 
     summary = get_inventory_summary()

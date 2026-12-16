@@ -94,6 +94,55 @@ def get_highest_revenue_medicine():
     return df.iloc[0]
 
 
+# FETCH INDIVIDUAL SALES TRANSACTIONS
+def get_live_sales_transactions():
+
+    connection = get_connection()
+
+    try:
+
+        query = """
+        SELECT
+            s.sale_id,
+            s.sale_date,
+            s.total_amount,
+            m.medicine_name,
+            si.quantity_sold,
+            si.unit_price,
+            mb.purchase_price,
+
+            (si.quantity_sold * si.unit_price)
+                AS item_revenue,
+
+            (si.quantity_sold * mb.purchase_price)
+                AS item_cogs
+
+        FROM dbo.sales s
+
+        INNER JOIN dbo.sale_items si
+            ON s.sale_id = si.sale_id
+
+        INNER JOIN dbo.medicine_batches mb
+            ON si.batch_id = mb.batch_id
+
+        INNER JOIN dbo.medicines m
+            ON mb.medicine_id = m.medicine_id
+
+        ORDER BY
+            s.sale_date DESC,
+            s.sale_id DESC;
+        """
+
+        df = pd.read_sql_query(query, connection)
+
+        return df
+
+    finally:
+
+        connection.close()
+
+
+
 # MAIN TEST
 if __name__ == "__main__":
 

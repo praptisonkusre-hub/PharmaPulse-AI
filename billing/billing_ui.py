@@ -640,6 +640,7 @@ if st.session_state.cart:
 
             st.session_state.last_bill = result
             st.session_state.cart = []
+            st.session_state.confirm_sale = False
 
             st.session_state.billing_notice = (
                 "success",

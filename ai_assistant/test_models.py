@@ -3,7 +3,7 @@ from langchain_ollama import ChatOllama, OllamaEmbeddings
 
 # 1. Connect to local LLM
 llm = ChatOllama(
-    model="qwen3.5:4b",
+    model="qwen2.5:1.5b",
     temperature=0
 )
 

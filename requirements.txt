@@ -1,7 +1,5 @@
-
-pandas
+﻿pandas
 numpy
-scikit-learn
 xgboost
 streamlit
 plotly
@@ -9,7 +7,6 @@ pyodbc
 
 # Local LLM
 ollama
-langchain
 langchain-core
 langchain-ollama
 
