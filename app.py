@@ -596,6 +596,35 @@ if forecast_path.exists():
                 )
 
             else:
+                                # Validate 7-day forecast completeness
+
+                forecast["date"] = forecast["date"].dt.normalize()
+
+                if forecast.duplicated(
+                    subset=["medicine_id", "date"]
+                ).any():
+                    st.error(
+                        "Forecast contains duplicate medicine-date records."
+                    )
+                    st.stop()
+
+                unique_dates = forecast["date"].nunique()
+
+                if unique_dates != 7:
+                    st.error(
+                        f"Expected 7 forecast dates, found {unique_dates}."
+                    )
+                    st.stop()
+
+                records_per_medicine = (
+                    forecast.groupby("medicine_id")["date"].nunique()
+                )
+
+                if (records_per_medicine != 7).any():
+                    st.error(
+                        "Every medicine must have exactly 7 forecast dates."
+                    )
+                    st.stop()
 
                 medicine_lookup = inventory[
                     ["medicine_id", "medicine_name", "available_stock"]

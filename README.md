@@ -1,33 +1,37 @@
-# 💊 PharmaPulse AI
+# ðŸ’Š PharmaPulse AI
 
 ### AI-Powered Smart Pharmacy & Inventory Intelligence Platform
 
-PharmaPulse AI is an intelligent pharmacy management and inventory analytics platform that combines **Python, SQL Server, Machine Learning, and Streamlit** to support smarter inventory decisions, medicine demand forecasting, expiry monitoring, and data-driven pharmacy operations.
+PharmaPulse AI is a smart pharmacy management and inventory intelligence platform built using Python, Microsoft SQL Server, Machine Learning, and Streamlit.
 
-The platform integrates database management, predictive analytics, and interactive visualizations into a unified dashboard.
+It integrates pharmacy operations with predictive analytics to support inventory monitoring, medicine demand forecasting, expiry tracking, billing, purchase management, and intelligent stock replenishment.
 
----
+**Key Highlights**
+- Real-time inventory and sales insights using SQL Server.
+- XGBoost-based 7-day medicine demand forecasting.
+- AI-powered pharmacy assistant using Ollama, LangChain, and Chroma RAG.
+- Smart replenishment recommendations and What-If inventory simulation.
+- Interactive Streamlit dashboard with Plotly visualizations.
 
-## 📊 Project Dashboard
+**Project Type:** End-to-End Python, SQL, Machine Learning & Generative AI Project
+
+## ðŸ“Š Project Dashboard
 
 The following screenshots showcase the PharmaPulse AI dashboard and its key features.
 
 ### Dashboard Overview
 
-![PharmaPulse AI Dashboard Part 1](screenshot/cropped/01_Dashboard.jpeg)
+![PharmaPulse AI Dashboard 1](screenshot/Dashboard_1.jpeg)
+![PharmaPulse AI Dashboard 2](screenshot/Dashboard_2.jpeg)
+![PharmaPulse AI Dashboard 3](screenshot/Dashboard_3.jpeg)
+![PharmaPulse AI Dashboard 4](screenshot/Dashboard_4.jpeg)
+![PharmaPulse AI Dashboard 5](screenshot/Dashboard_5.jpeg)
+![PharmaPulse AI Dashboard 6](screenshot/Dashboard_6.jpeg)
+![PharmaPulse AI Dashboard 7](screenshot/Dashboard_7.jpeg)
 
-![PharmaPulse AI Dashboard Part 2](screenshot/cropped/02_Dashboard.jpeg)
-
-![PharmaPulse AI Dashboard Part 3](screenshot/cropped/03_Dashboard.jpeg)
-
-![PharmaPulse AI Dashboard Part 4](screenshot/cropped/04_Dashboard.jpeg)
-
-![PharmaPulse AI Dashboard Part 5](screenshot/cropped/05_Dashboard.jpeg)
-
-![PharmaPulse AI Dashboard Part 6](screenshot/cropped/06_Dashboard.jpeg)
 ---
 
-## 🚀 Key Features
+## ðŸš€ Key Features
 
 - **Smart Database Management:** Structured pharmacy database using SQL Server.
 - **Batch-wise Inventory Tracking:** Monitor medicine stock and batch details.
@@ -45,7 +49,7 @@ The following screenshots showcase the PharmaPulse AI dashboard and its key feat
 
 ---
 
-## 🛠️ Technology Stack
+## ðŸ› ï¸ Technology Stack
 
 | Category | Technologies |
 |---|---|
@@ -64,7 +68,7 @@ The following screenshots showcase the PharmaPulse AI dashboard and its key feat
 
 ---
 
-## 🧩 Project Modules
+## ðŸ§© Project Modules
 
 1. Pharmacy Database Management
 2. Medicine and Supplier Management
@@ -81,7 +85,7 @@ The following screenshots showcase the PharmaPulse AI dashboard and its key feat
 
 ---
 
-## 🏗️ System Architecture
+## ðŸ—ï¸ System Architecture
 
 **Data Layer:** SQL Server stores medicine, supplier, batch, sales, and purchase information.
 
@@ -97,7 +101,7 @@ The following screenshots showcase the PharmaPulse AI dashboard and its key feat
 
 ---
 
-## ⚙️ Installation & Execution
+## âš™ï¸ Installation & Execution
 
 ### 1. Clone the Repository
 
@@ -169,7 +173,7 @@ Evaluation reports, performance metrics, and visualizations will be generated in
 
 ---
 
-## 📌 Important Data & Model Disclaimer
+## ðŸ“Œ Important Data & Model Disclaimer
 
 - The current XGBoost demand forecasting model is trained using synthetic historical sales data for demonstration.
 - The connected SQL Server database contains limited actual demo transactions.
@@ -189,7 +193,7 @@ The project includes a separate demand forecasting evaluation workflow to assess
 - Training records: 2,860.
 - Testing records: 720.
 - Training period ends: 20 October 2025.
-- Testing period: 21 October 2025 – 31 December 2025.
+- Testing period: 21 October 2025 â€“ 31 December 2025.
 - Evaluation uses one-step-ahead predictions with actual historical observations for lag features.
 
 ### Evaluation Metrics
@@ -259,7 +263,7 @@ The analysis is read-only and does not modify the SQL Server inventory.
 
 The forecast used by this page is illustrative and depends on the available synthetic demand data.
 
-## 🔮 Future Scope
+## ðŸ”® Future Scope
 
 - Integration with larger real-world pharmacy datasets.
 - Model retraining and validation using historical pharmacy sales.
@@ -270,7 +274,7 @@ The forecast used by this page is illustrative and depends on the available synt
 
 ---
 
-## 📊 Project Status
+## ðŸ“Š Project Status
 
 **Core Development and Initial Testing Completed**
 
@@ -278,10 +282,40 @@ Further model validation and testing with real pharmacy sales data are required.
 
 ---
 
-## 👩‍💻 Developer
+## ðŸ‘©â€ðŸ’» Developer
 
 **Prapti Sonkusre**
 
 GitHub: [@praptisonkusre-hub](https://github.com/praptisonkusre-hub)
 
 Project: [PharmaPulse AI](https://github.com/praptisonkusre-hub/PharmaPulse-AI)
+
+
+---
+
+## âœ… Project Testing & Validation
+
+The project has undergone functional and technical testing.
+
+### Functional Testing
+- Dashboard metrics and inventory monitoring.
+- Billing calculations and thermal receipt generation.
+- Sales revenue, units sold, and gross profit verification.
+- Purchase management.
+- Low-stock and medicine expiry alerts.
+- AI assistant responses using live SQL data.
+- Seven-day demand forecasting.
+- What-If inventory simulation.
+
+### Technical Validation
+- Python compilation completed successfully.
+- Dependency validation completed using `pip check`.
+- Git whitespace validation completed using `git diff --check`.
+- Forecast data validated for missing records and duplicate medicine-date entries.
+
+### Limitations
+- Demand forecasting currently uses synthetic historical sales data.
+- Model performance requires validation using real pharmacy sales data.
+- Replenishment recommendations are demonstration outputs.
+
+**Project Status: Core Development and Initial Functional Testing Completed.**

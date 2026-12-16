@@ -153,6 +153,31 @@ def load_forecast():
 
     if forecast.empty:
         raise ValueError("Forecast CSV is empty.")
+        # Validate 7-day forecast completeness
+
+    if forecast.duplicated(
+        subset=["medicine_id", "date"]
+    ).any():
+        raise ValueError(
+            "Forecast contains duplicate medicine-date records."
+        )
+
+    unique_dates = forecast["date"].dt.normalize().nunique()
+
+    if unique_dates != 7:
+        raise ValueError(
+            f"Expected 7 forecast dates, found {unique_dates}."
+        )
+
+    records_per_medicine = (
+        forecast.groupby("medicine_id")["date"]
+        .nunique()
+    )
+
+    if (records_per_medicine != 7).any():
+        raise ValueError(
+            "Every medicine must have exactly 7 forecast dates."
+        )
 
     forecast_summary = (
         forecast.groupby("medicine_id", as_index=False)

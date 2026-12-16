@@ -150,10 +150,26 @@ report["priority"] = report.apply(
 # 7. SAVE REPORT
 # ---------------------------------
 
-report = report.sort_values(
-    by=["suggested_reorder_quantity", "priority"],
-    ascending=[False, True]
+priority_order = {
+    "URGENT": 0,
+    "HIGH": 1,
+    "MEDIUM": 2,
+    "NORMAL": 3
+}
+
+report["_priority_rank"] = report["priority"].map(
+    priority_order
 )
+
+report = report.sort_values(
+    by=[
+        "_priority_rank",
+        "suggested_reorder_quantity"
+    ],
+    ascending=[True, False]
+)
+
+report = report.drop(columns=["_priority_rank"])
 
 report.to_csv(
     "smart_replenishment_report.csv",

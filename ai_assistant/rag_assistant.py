@@ -1,4 +1,4 @@
-import os
+﻿import os
 import re
 import math
 import pandas as pd
@@ -452,14 +452,43 @@ def get_smart_replenishment_response():
     try:
         forecast = pd.read_csv(DEMAND_FORECAST_PATH)
 
-        required_columns = {"medicine_id", "predicted_demand"}
-
+        required_columns = {
+            "medicine_id",
+            "predicted_demand",
+            "date"
+        }
         if not required_columns.issubset(forecast.columns):
             return "Forecast CSV is missing required columns."
 
         forecast["medicine_id"] = (
             forecast["medicine_id"].astype(str).str.strip()
         )
+        forecast["date"] = pd.to_datetime(
+            forecast["date"],
+            errors="coerce"
+        )
+
+        if forecast["date"].isna().any():
+            return "Forecast contains invalid dates."
+
+        if forecast["medicine_id"].eq("").any():
+            return "Forecast contains invalid medicine IDs."
+
+        if forecast.duplicated(
+            subset=["medicine_id", "date"]
+        ).any():
+            return "Forecast contains duplicate medicine-date records."
+
+        if forecast["date"].dt.normalize().nunique() != 7:
+            return "Forecast must contain exactly 7 unique dates."
+
+        records_per_medicine = (
+            forecast.groupby("medicine_id")["date"]
+            .apply(lambda dates: dates.dt.normalize().nunique())
+        )
+
+        if (records_per_medicine != 7).any():
+            return "Every medicine must have exactly 7 forecast dates."
 
         forecast["predicted_demand"] = pd.to_numeric(
             forecast["predicted_demand"],
@@ -506,9 +535,9 @@ def get_smart_replenishment_response():
 
             if stock <= 0:
                 priority = "URGENT"
-            elif stock <= reorder:
-                priority = "HIGH"
             elif suggested_quantity > 0:
+                priority = "HIGH"
+            elif stock <= reorder:
                 priority = "MEDIUM"
             else:
                 priority = "NORMAL"
@@ -526,12 +555,19 @@ def get_smart_replenishment_response():
         if not results:
             return "No matching medicine IDs found in the forecast."
 
+        priority_order = {
+            "URGENT": 0,
+            "HIGH": 1,
+            "MEDIUM": 2,
+            "NORMAL": 3
+       }
+
         results.sort(
-            key=lambda x: (
-                x["suggested_quantity"] == 0,
-                -x["suggested_quantity"]
+           key=lambda x: (
+              priority_order.get(x["priority"], 4),
+              -x["suggested_quantity"]
             )
-        )
+    )
 
         response = (
             "SMART REPLENISHMENT RECOMMENDATIONS\n\n"
@@ -2555,7 +2591,9 @@ def fast_inventory_response(question):
 # Strict stock below reorder level
 
     if re.search(
-        r"stock\s+(?:is\s+)?(?:strictly\s+)?less than\s+(?:the\s+|their\s+)?reorder level",
+        r"(?:stock\s+(?:is\s+)?(?:strictly\s+)?less than\s+(?:the\s+|their\s+)?reorder level)"
+        r"|(?:below\s+(?:the\s+|their\s+)?reorder level)"
+        r"|(?:stock\s+below\s+(?:the\s+|their\s+)?reorder level)",
         q
     ):
 
@@ -3049,7 +3087,7 @@ def fast_sales_response(question):
         "total revenue for each transaction",
     ]
 
-    clean_q = q.replace("'", "").replace("’", "")
+    clean_q = q.replace("'", "").replace("â€™", "")
 
     is_transaction_query = any(
         keyword in clean_q for keyword in transaction_keywords
@@ -3104,7 +3142,7 @@ def fast_sales_response(question):
                 "LATEST SALES TRANSACTION\n\n"
                 f"Sale ID: {first['sale_id']}\n"
                 f"Date: {first['sale_date']}\n"
-                f"Total Amount: ₹{first['total_amount']:.2f}\n"
+                f"Total Amount: â‚¹{first['total_amount']:.2f}\n"
                 "Items:\n"
             )
 
@@ -3119,7 +3157,7 @@ def fast_sales_response(question):
         # Today's and yesterday's sales
         today = pd.Timestamp.now().normalize()
 
-        clean_q = q.replace("'", "").replace("’", "")
+        clean_q = q.replace("'", "").replace("â€™", "")
 
         if "yesterday" in clean_q:
             target_date = today - pd.Timedelta(days=1)
@@ -3181,7 +3219,7 @@ def fast_sales_response(question):
                 "DATE-WISE SALES REPORT\n\n"
                 f"Date: {target_date.strftime('%d %B %Y')}\n"
                 f"Transactions: {daily_count}\n"
-                f"Total Revenue: ₹{daily_revenue:.2f}\n\n"
+                f"Total Revenue: â‚¹{daily_revenue:.2f}\n\n"
                 "TRANSACTION DETAILS\n"
             )
 
@@ -3192,7 +3230,7 @@ def fast_sales_response(question):
                 response += (
                     f"\nSale ID: {sale_id}\n"
                     f"Time: {first['sale_date'].strftime('%H:%M:%S')}\n"
-                    f"Amount: ₹{first['total_amount']:.2f}\n"
+                    f"Amount: â‚¹{first['total_amount']:.2f}\n"
                 )
 
                 for _, row in group.iterrows():
@@ -3238,7 +3276,7 @@ def fast_sales_response(question):
                 response += (
                     f"Date: {row['sale_day'].strftime('%d %B %Y')}\n"
                     f"Transactions: {int(row['transactions'])}\n"
-                    f"Total Revenue: ₹{row['total_revenue']:.2f}\n\n"
+                    f"Total Revenue: â‚¹{row['total_revenue']:.2f}\n\n"
                 )
 
             return response
@@ -3282,7 +3320,7 @@ def fast_sales_response(question):
                 response += (
                     f"Sale ID: {sale_id}\n"
                     f"Date: {first['sale_date']}\n"
-                    f"Amount: ₹{first['total_amount']:.2f}\n"
+                    f"Amount: â‚¹{first['total_amount']:.2f}\n"
                 )
 
                 for _, row in group.iterrows():
@@ -3313,7 +3351,7 @@ def fast_sales_response(question):
                 response += (
                     f"Sale ID: {sale_id}\n"
                     f"Date: {first['sale_date']}\n"
-                    f"Revenue: ₹{float(first['total_amount']):.2f}\n\n"
+                    f"Revenue: â‚¹{float(first['total_amount']):.2f}\n\n"
                 )
 
             return response
@@ -3337,7 +3375,7 @@ def fast_sales_response(question):
                 response += (
                     f"Sale ID: {sale_id}\n"
                     f"Date: {first['sale_date']}\n"
-                    f"Amount: ₹{first['total_amount']:.2f}\n"
+                    f"Amount: â‚¹{first['total_amount']:.2f}\n"
                 )
 
                 for _, row in group.iterrows():
@@ -3406,7 +3444,7 @@ def fast_sales_response(question):
     })
 
 
-       # Lowest quantity sold medicine
+    # Lowest quantity sold medicine
     if (
        "lowest" in q
         or "minimum" in q
@@ -3454,7 +3492,7 @@ def fast_sales_response(question):
         )
 
 
-        # Medicine-specific units sold
+    # Medicine-specific units sold
     if (
         ("unit" in q or "quantity" in q)
         and ("sold" in q or "sale" in q)
@@ -3474,7 +3512,7 @@ def fast_sales_response(question):
                     f"Units Sold: {display_number(record.get('total_quantity_sold'))} units"
                 )
 
-        # Unknown medicine mentioned in the question
+    # Unknown medicine mentioned in the question
         if " of " in f" {q} " or " for " in f" {q} ":
             return (
                 "MEDICINE NOT FOUND\n\n"
@@ -3483,21 +3521,25 @@ def fast_sales_response(question):
 
     # Total units sold
     if (
-        "unit" in q
-        or "quantity" in q
-    ) and (
-        "sold" in q
-        or "sale" in q
+        ("unit" in q or "quantity" in q)
+        and ("sold" in q or "sale" in q)
     ):
 
-        if units is not None:
-            return (
-                "TOTAL PHARMACY UNITS SOLD\n\n"
-                f"Total Units Sold: {display_number(units)} units"
-            )
+    # Do not intercept combined financial summary questions
+        if (
+            "revenue" not in q
+            and "profit" not in q
+            and "margin" not in q
+            and "summary" not in q
+        ):
 
+            if units is not None:
+                return (
+                    "TOTAL PHARMACY UNITS SOLD\n\n"
+                    f"Total Units Sold: {display_number(units)} units"
+                )
 
-        # Lowest revenue medicine
+    # Lowest revenue medicine
     if (
         "lowest" in q
         or "minimum" in q
@@ -3514,7 +3556,7 @@ def fast_sales_response(question):
         return (
           "LOWEST REVENUE MEDICINE\n\n"
           f"Medicine: {lowest.get('medicine_name')}\n"
-          f"Sales Revenue: ₹{float(lowest.get('total_revenue', 0)):.2f}\n"
+          f"Sales Revenue: â‚¹{float(lowest.get('total_revenue', 0)):.2f}\n"
           f"Units Sold: {lowest.get('total_quantity_sold')}"
         )
 
@@ -3536,7 +3578,7 @@ def fast_sales_response(question):
         return (
           "HIGHEST REVENUE MEDICINE\n\n"
           f"Medicine: {highest.get('medicine_name')}\n"
-          f"Sales Revenue: ₹{float(highest.get('total_revenue', 0)):.2f}\n"
+          f"Sales Revenue: â‚¹{float(highest.get('total_revenue', 0)):.2f}\n"
           f"Units Sold: {highest.get('total_quantity_sold')}"
        )
 
@@ -3620,13 +3662,13 @@ def fast_sales_response(question):
         response = "COMPLETE PHARMACY FINANCIAL SUMMARY\n\n"
 
         if revenue is not None:
-            response += f"Total Revenue: ₹{revenue:.2f}\n"
+            response += f"Total Revenue: â‚¹{revenue:.2f}\n"
 
         if cogs is not None:
-            response += f"Total COGS: ₹{cogs:.2f}\n"
+            response += f"Total COGS: â‚¹{cogs:.2f}\n"
 
         if profit is not None:
-            response += f"Gross Profit: ₹{profit:.2f}\n"
+            response += f"Gross Profit: â‚¹{profit:.2f}\n"
 
         if revenue is not None and revenue > 0 and profit is not None:
             margin = (profit / revenue) * 100
@@ -3653,7 +3695,7 @@ def fast_sales_response(question):
                 return (
                     "MEDICINE-WISE COST OF GOODS SOLD\n\n"
                     f"Medicine: {medicine_name}\n"
-                    f"COGS: ₹{float(record.get('total_cogs', 0)):.2f}"
+                    f"COGS: â‚¹{float(record.get('total_cogs', 0)):.2f}"
                 )
 
         if (
@@ -3678,7 +3720,7 @@ def fast_sales_response(question):
         if cogs is not None:
           return (
              "TOTAL COST OF GOODS SOLD\n\n"
-             f"Total COGS: ₹{cogs:.2f}"
+             f"Total COGS: â‚¹{cogs:.2f}"
           )
 
 
@@ -3699,8 +3741,8 @@ def fast_sales_response(question):
         return (
                 "HIGHEST GROSS PROFIT MEDICINE\n\n"
                 f"Medicine: {highest.get('medicine_name')}\n"
-                f"Estimated Gross Profit: ₹{float(highest.get('estimated_gross_profit') or 0):.2f}\n"
-                f"Sales Revenue: ₹{float(highest.get('total_revenue') or 0):.2f}\n"
+                f"Estimated Gross Profit: â‚¹{float(highest.get('estimated_gross_profit') or 0):.2f}\n"
+                f"Sales Revenue: â‚¹{float(highest.get('total_revenue') or 0):.2f}\n"
                 f"Units Sold: {display_number(highest.get('total_quantity_sold'))}"
         )
 
@@ -3722,8 +3764,8 @@ def fast_sales_response(question):
         return (
             "LOWEST GROSS PROFIT MEDICINE\n\n"
             f"Medicine: {lowest.get('medicine_name')}\n"
-            f"Estimated Gross Profit: ₹{float(lowest.get('estimated_gross_profit') or 0):.2f}\n"
-            f"Sales Revenue: ₹{float(lowest.get('total_revenue') or 0):.2f}\n"
+            f"Estimated Gross Profit: â‚¹{float(lowest.get('estimated_gross_profit') or 0):.2f}\n"
+            f"Sales Revenue: â‚¹{float(lowest.get('total_revenue') or 0):.2f}\n"
             f"Units Sold: {display_number(lowest.get('total_quantity_sold'))}"
         )
         # Medicine-specific combined revenue and gross profit
@@ -3752,26 +3794,33 @@ def fast_sales_response(question):
                 return (
                     "MEDICINE-WISE SALES AND PROFIT SUMMARY\n\n"
                     f"Medicine: {medicine_name}\n"
-                    f"Sales Revenue: ₹{revenue_value:.2f}\n"
-                    f"Estimated Gross Profit: ₹{profit_value:.2f}"
+                    f"Sales Revenue: â‚¹{revenue_value:.2f}\n"
+                    f"Estimated Gross Profit: â‚¹{profit_value:.2f}"
                 )
 
 
 
 
-    # Combined revenue and gross profit question
+        # Combined revenue, units and gross profit question
     if (
         "revenue" in q
-        and ("profit" in q or "gross profit" in q)
+        and "profit" in q
     ):
 
         response = "TOTAL PHARMACY SALES SUMMARY\n\n"
 
         if revenue is not None:
-            response += f"Total Sales Revenue: ₹{revenue:.2f}\n"
+            response += f"Total Sales Revenue: â‚¹{revenue:.2f}\n"
+
+        if units is not None:
+            response += f"Total Units Sold: {display_number(units)} units\n"
 
         if profit is not None:
-            response += f"Estimated Gross Profit: ₹{profit:.2f}\n"
+            response += f"Estimated Gross Profit: â‚¹{profit:.2f}\n"
+
+        if revenue is not None and revenue > 0 and profit is not None:
+            margin = (profit / revenue) * 100
+            response += f"Gross Profit Margin: {margin:.2f}%\n"
 
         return response
 
@@ -3790,7 +3839,7 @@ def fast_sales_response(question):
                 return (
                     "MEDICINE-WISE SALES REVENUE\n\n"
                     f"Medicine: {medicine_name}\n"
-                    f"Sales Revenue: ₹{float(record.get('total_revenue', 0)):.2f}"
+                    f"Sales Revenue: â‚¹{float(record.get('total_revenue', 0)):.2f}"
                 )
 
         if "generated" in q or "revenue of" in q or "revenue for" in q:
@@ -3806,7 +3855,7 @@ def fast_sales_response(question):
         if revenue is not None:
             return (
                 "TOTAL PHARMACY SALES REVENUE\n\n"
-                f"Total Sales Revenue: ₹{revenue:.2f}"
+                f"Total Sales Revenue: â‚¹{revenue:.2f}"
             )
             # Overall pharmacy gross profit margin
     if (
@@ -3839,7 +3888,7 @@ def fast_sales_response(question):
                 return (
                     "MEDICINE-WISE GROSS PROFIT\n\n"
                     f"Medicine: {medicine_name}\n"
-                    f"Estimated Gross Profit: ₹{float(record.get('estimated_gross_profit', 0)):.2f}"
+                    f"Estimated Gross Profit: â‚¹{float(record.get('estimated_gross_profit', 0)):.2f}"
                 )
 
         if "generated by" in q or "profit of" in q or "profit for" in q:
@@ -3852,12 +3901,18 @@ def fast_sales_response(question):
 
 
     # Total gross profit
-    if "profit" in q:
+    if (
+        "profit" in q
+        and "revenue" not in q
+        and "total sales" not in q
+        and "summary" not in q
+        and "overall" not in q
+    ):
 
         if profit is not None:
             return (
                 "TOTAL PHARMACY GROSS PROFIT\n\n"
-                f"Estimated Gross Profit: ₹{profit:.2f}"
+                f"Estimated Gross Profit: â‚¹{profit:.2f}"
             )
 
     # Overall sales summary
@@ -3871,7 +3926,7 @@ def fast_sales_response(question):
 
         if revenue is not None:
             response += (
-                f"Total Sales Revenue: ₹{revenue:.2f}\n"
+                f"Total Sales Revenue: â‚¹{revenue:.2f}\n"
             )
 
         if units is not None:
@@ -3881,7 +3936,7 @@ def fast_sales_response(question):
 
         if profit is not None:
             response += (
-                f"Estimated Gross Profit: ₹{profit:.2f}\n"
+                f"Estimated Gross Profit: â‚¹{profit:.2f}\n"
             )
         if cogs is not None:
             response += (
@@ -3914,8 +3969,8 @@ def fast_sales_response(question):
             "MEDICINE-WISE SALES DETAILS\n\n"
             f"Medicine: {medicine_name}\n"
             f"Units Sold: {display_number(record.get('total_quantity_sold'))}\n"
-            f"Sales Revenue: ₹{float(record.get('total_revenue', 0)):.2f}\n"
-            f"Estimated Gross Profit: ₹{float(record.get('estimated_gross_profit', 0)):.2f}"
+            f"Sales Revenue: â‚¹{float(record.get('total_revenue', 0)):.2f}\n"
+            f"Estimated Gross Profit: â‚¹{float(record.get('estimated_gross_profit', 0)):.2f}"
         )
 
            # Unknown medicine in complete sales details query
@@ -4055,7 +4110,7 @@ def fast_purchase_response(question):
 
             return (
                 "AVERAGE PURCHASE AMOUNT\n\n"
-                f"Average Purchase Amount: ₹{average_amount:.2f}"
+                f"Average Purchase Amount: â‚¹{average_amount:.2f}"
             )
 
 
@@ -4168,7 +4223,7 @@ def fast_purchase_response(question):
                 response += (
                     f"Supplier: {record['supplier_name']}\n"
                     f"Purchase Count: {int(min_count)}\n"
-                    f"Purchase Amount: ₹{float(record['total_purchase_amount']):.2f}\n\n"
+                    f"Purchase Amount: â‚¹{float(record['total_purchase_amount']):.2f}\n\n"
                 )
 
             return response.strip()
@@ -4208,7 +4263,7 @@ def fast_purchase_response(question):
                 response += (
                     f"Supplier: {record['supplier_name']}\n"
                     f"Purchase Count: {int(record['total_purchase_count'])}\n"
-                    f"Purchase Amount: ₹{float(min_amount):.2f}\n\n"
+                    f"Purchase Amount: â‚¹{float(min_amount):.2f}\n\n"
                 )
 
             return response.strip()
@@ -4234,7 +4289,7 @@ def fast_purchase_response(question):
                 "HIGHEST PURCHASE AMOUNT SUPPLIER\n\n"
                 f"Supplier: {top_supplier['supplier_name']}\n"
                 f"Purchase Count: {top_supplier['total_purchase_count']}\n"
-                f"Purchase Amount: ₹{float(top_supplier['total_purchase_amount']):.2f}"
+                f"Purchase Amount: â‚¹{float(top_supplier['total_purchase_amount']):.2f}"
             )
 
         # Supplier with maximum number of purchases
@@ -4261,7 +4316,7 @@ def fast_purchase_response(question):
                 "SUPPLIER WITH MAXIMUM PURCHASES\n\n"
                 f"Supplier: {top_supplier['supplier_name']}\n"
                 f"Purchase Count: {top_supplier['total_purchase_count']}\n"
-                f"Purchase Amount: ₹{float(top_supplier['total_purchase_amount']):.2f}"
+                f"Purchase Amount: â‚¹{float(top_supplier['total_purchase_amount']):.2f}"
             )
 
 
@@ -4305,14 +4360,23 @@ def fast_purchase_response(question):
                 "No purchase records found for the specified supplier."
             )
 
-        # Total purchase count
+
+               # Total purchase count
         if (
-            "count" in q
-            or "number of purchases" in q
-            or "how many purchases" in q
-            or "how many purchase" in q
-            or "purchases have been made" in q
-        ) and "supplier" not in q:
+            (
+                "count" in q
+                or "number of purchases" in q
+                or "how many purchases" in q
+                or "how many purchase" in q
+                or "purchases have been made" in q
+            )
+            and "supplier" not in q
+            and "expenditure" not in q
+            and "purchase amount" not in q
+            and "purchase cost" not in q
+            and "spent" not in q
+            and "summary" not in q
+        ):
 
             return (
                 "TOTAL PURCHASE COUNT\n\n"
@@ -4434,7 +4498,7 @@ def fast_purchase_response(question):
                 return (
                     f"SUPPLIER PURCHASE AMOUNT\n\n"
                     f"Supplier: {supplier_name}\n"
-                    f"Total Purchase Amount: ₹{float(supplier['total_purchase_amount']):.2f}"
+                    f"Total Purchase Amount: â‚¹{float(supplier['total_purchase_amount']):.2f}"
                 )
 
                     # Unknown supplier purchase amount
@@ -4451,7 +4515,7 @@ def fast_purchase_response(question):
                 "No purchase records found for the specified supplier."
             )
 
-                # Total purchase expenditure
+                        # Total purchase expenditure
 
         if (
             (
@@ -4467,11 +4531,24 @@ def fast_purchase_response(question):
             and "summary" not in q
         ):
 
+            # Combined purchase count and expenditure
+            if (
+                "how many purchases" in q
+                or "how many purchase" in q
+                or "number of purchases" in q
+                or "purchases have been made" in q
+                or "purchase count" in q
+            ):
+                return (
+                    "TOTAL PURCHASE SUMMARY\n\n"
+                    f"Total Purchases: {data['total_purchase_count']}\n"
+                    f"Total Purchase Expenditure: â‚¹{float(data['total_purchase_expenditure']):.2f}"
+                )
+
             return (
                 "TOTAL PURCHASE EXPENDITURE\n\n"
-                f"Total Purchase Expenditure: ₹{float(data['total_purchase_expenditure']):.2f}"
+                f"Total Purchase Expenditure: â‚¹{float(data['total_purchase_expenditure']):.2f}"
             )
-
 
                 # List all pharmacy suppliers
 
@@ -4564,7 +4641,7 @@ def fast_purchase_response(question):
                 response += (
                     f"Supplier: {record['supplier_name']}\n"
                     f"Purchase Count: {int(record['total_purchase_count'])}\n"
-                    f"Purchase Amount: ₹{float(record['total_purchase_amount']):.2f}\n"
+                    f"Purchase Amount: â‚¹{float(record['total_purchase_amount']):.2f}\n"
                     f"Units Purchased: {int(record['total_units_purchased'])}\n\n"
                 )
 
@@ -4627,7 +4704,7 @@ def fast_purchase_response(question):
                 response += (
                     f"Supplier: {record['supplier_name']}\n"
                     f"Purchase Count: {record['total_purchase_count']}\n"
-                    f"Purchase Amount: ₹{float(record['total_purchase_amount']):.2f}\n"
+                    f"Purchase Amount: â‚¹{float(record['total_purchase_amount']):.2f}\n"
                     f"Units Purchased: {int(record['total_units_purchased'])}\n\n"
                 )
 
@@ -4803,7 +4880,7 @@ def fast_purchase_response(question):
         return (
             "PHARMACY PURCHASE SUMMARY\n\n"
             f"Total Purchase Count: {data['total_purchase_count']}\n"
-            f"Total Purchase Expenditure: ₹{data['total_purchase_expenditure']:.2f}\n"
+            f"Total Purchase Expenditure: â‚¹{data['total_purchase_expenditure']:.2f}\n"
             f"Total Units Purchased: {data['total_units_purchased']}"
         )
 
@@ -5022,13 +5099,13 @@ def fast_complete_business_report():
     # 4. PROFESSIONAL BUSINESS REPORT
 
         report = (
-        "╔══════════════════════════════════════════╗\n"
+        "â•”â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•—\n"
         "              PHARMAPULSE AI\n"
         "       COMPLETE PHARMACY BUSINESS REPORT\n"
-        "╚══════════════════════════════════════════╝\n\n"
+        "â•šâ•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•\n\n"
 
-        "📦 1. INVENTORY OVERVIEW\n"
-        "──────────────────────────────────────────\n"
+        "ðŸ“¦ 1. INVENTORY OVERVIEW\n"
+        "â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€\n"
         f"Total Medicines        : {total_medicines:,}\n"
         f"Active Batches         : {total_batches:,.0f}\n"
         f"Total Stock Units      : {total_stock:,.0f}\n"
@@ -5036,27 +5113,27 @@ def fast_complete_business_report():
         f"Low Stock Medicines    : {low_stock_medicines:,}\n"
         f"Out of Stock Medicines : {out_of_stock_medicines:,}\n\n"
 
-        "💰 2. SALES PERFORMANCE\n"
-        "──────────────────────────────────────────\n"
-        f"Total Revenue          : ₹{total_revenue:,.2f}\n"
+        "ðŸ’° 2. SALES PERFORMANCE\n"
+        "â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€\n"
+        f"Total Revenue          : â‚¹{total_revenue:,.2f}\n"
         f"Total Units Sold       : {total_units_sold:,.0f}\n"
-        f"Cost of Goods Sold     : ₹{total_cogs:,.2f}\n"
-        f"Gross Profit           : ₹{gross_profit:,.2f}\n"
+        f"Cost of Goods Sold     : â‚¹{total_cogs:,.2f}\n"
+        f"Gross Profit           : â‚¹{gross_profit:,.2f}\n"
         f"Gross Profit Margin    : {gross_profit_margin:.2f}%\n\n"
 
-        "🛒 3. PURCHASE OVERVIEW\n"
-        "──────────────────────────────────────────\n"
+        "ðŸ›’ 3. PURCHASE OVERVIEW\n"
+        "â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€\n"
         f"Total Purchases        : {total_purchases:,}\n"
-        f"Purchase Expenditure   : ₹{purchase_expenditure:,.2f}\n"
+        f"Purchase Expenditure   : â‚¹{purchase_expenditure:,.2f}\n"
         f"Units Purchased        : {total_units_purchased:,}\n\n"
 
-        "📊 4. FINANCIAL SUMMARY\n"
-        "══════════════════════════════════════════\n"
-        f"Sales Revenue          : ₹{total_revenue:,.2f}\n"
-        f"Cost of Goods Sold     : ₹{total_cogs:,.2f}\n"
-        f"Gross Profit           : ₹{gross_profit:,.2f}\n"
-        f"Purchase Expenditure   : ₹{purchase_expenditure:,.2f}\n"
-        "══════════════════════════════════════════\n\n"
+        "ðŸ“Š 4. FINANCIAL SUMMARY\n"
+        "â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•\n"
+        f"Sales Revenue          : â‚¹{total_revenue:,.2f}\n"
+        f"Cost of Goods Sold     : â‚¹{total_cogs:,.2f}\n"
+        f"Gross Profit           : â‚¹{gross_profit:,.2f}\n"
+        f"Purchase Expenditure   : â‚¹{purchase_expenditure:,.2f}\n"
+        "â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•\n\n"
 
         "Report generated using live pharmacy data.\n"
         "PharmaPulse AI | Smart Pharmacy Intelligence"
