@@ -1,4 +1,4 @@
-# Python cache
+﻿# Python cache
 __pycache__/
 *.py[cod]
 *$py.class
@@ -30,7 +30,6 @@ ai_assistant/vector_store/
 *_report.csv
 local_7_day_demand_forecast.csv
 real_pharmacy_sales.csv
-sales_data.csv
 
 # OS files
 .DS_Store
@@ -45,3 +44,6 @@ database/SQLQuery2.sql
 ai_assistant/rag_assistant_backup.py
 ai_assistant/build_vector_store.py
 ai_assistant/database_retriever.py
+
+# Generated evaluation model
+model_evaluation/xgboost_evaluation_model.json

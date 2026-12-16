@@ -157,6 +157,15 @@ py -m streamlit run app.py
 ```
 
 Open the local Streamlit URL displayed in the terminal.
+### 8. Run Model Evaluation
+
+Ensure `sales_data.csv` is available in the project root.
+
+```bash
+py evaluate_demand_model.py
+```
+
+Evaluation reports, performance metrics, and visualizations will be generated in the `model_evaluation/` directory.
 
 ---
 
@@ -169,6 +178,86 @@ Open the local Streamlit URL displayed in the terminal.
 - AI assistant responses involving live inventory, sales, and purchase information depend on the connected SQL Server database.
 
 ---
+## Model Evaluation & Performance
+
+The project includes a separate demand forecasting evaluation workflow to assess model performance using a chronological train-test split.
+
+### Evaluation Methodology
+
+- Dataset: 3,650 synthetic medicine sales records.
+- Medicines: 10.
+- Training records: 2,860.
+- Testing records: 720.
+- Training period ends: 20 October 2025.
+- Testing period: 21 October 2025 – 31 December 2025.
+- Evaluation uses one-step-ahead predictions with actual historical observations for lag features.
+
+### Evaluation Metrics
+
+The following metrics are used:
+
+- **MAE (Mean Absolute Error):** Measures average absolute prediction error.
+- **RMSE (Root Mean Squared Error):** Penalizes larger prediction errors.
+- **MAPE (Mean Absolute Percentage Error):** Measures average percentage error.
+- **WAPE (Weighted Absolute Percentage Error):** Measures total absolute error relative to total actual demand.
+
+### Model Comparison
+
+The evaluation model is compared against a 7-day moving-average baseline.
+
+| Model | MAE | RMSE | MAPE | WAPE |
+|---|---:|---:|---:|---:|
+| Moving Average | 3.7893 | 4.7463 | 24.3737% | 19.5618% |
+| XGBoost | 3.7790 | 4.7436 | 24.1249% | 19.5089% |
+
+XGBoost achieved slightly lower errors than the moving-average baseline on this synthetic test dataset. The improvement is marginal and requires validation on real pharmacy sales data.
+
+### Additional Evaluation Outputs
+
+The evaluation workflow generates:
+
+- Actual vs Predicted visualization.
+- XGBoost feature importance.
+- Permutation feature importance.
+- Medicine-wise evaluation metrics.
+- Training vs Testing performance comparison.
+- Model comparison report.
+
+### Training vs Testing Performance
+
+| Metric | Training | Testing |
+|---|---:|---:|
+| MAE | 2.9545 | 3.7790 |
+| RMSE | 3.7493 | 4.7436 |
+| MAPE | 19.0546% | 24.1249% |
+| WAPE | 15.0474% | 19.5089% |
+
+The higher test error indicates a generalization gap. Further validation is needed before considering the model suitable for real-world deployment.
+
+### Run Model Evaluation
+
+```bash
+py evaluate_demand_model.py
+```
+
+Evaluation reports and visualizations are generated in the `model_evaluation/` directory.
+
+## What-If Inventory Analysis
+
+The project includes an interactive What-If Inventory Analysis page to explore hypothetical inventory scenarios using current stock and forecasted demand.
+
+Features include:
+
+- Select an individual medicine.
+- Adjust hypothetical stock quantity.
+- Increase or decrease forecasted demand.
+- Modify safety stock percentage.
+- Compare baseline and hypothetical replenishment requirements.
+- Visualize suggested order quantities and replenishment priority.
+
+The analysis is read-only and does not modify the SQL Server inventory.
+
+The forecast used by this page is illustrative and depends on the available synthetic demand data.
 
 ## 🔮 Future Scope
 

@@ -13,3 +13,6 @@ langchain-ollama
 # RAG and Vector Databases
 langchain-chroma
 chromadb
+
+scikit-learn
+matplotlib
